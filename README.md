@@ -21,7 +21,7 @@ Hệ thống sàn thương mại điện tử chuyên biệt cho các thiết b�
   - **Cơ sở dữ liệu:** MySQL / MariaDB (kết nối PDO Singleton bảo mật chống SQL Injection)
   - **Trí tuệ nhân tạo:** Tích hợp **Google Gemini API** cho trợ lý ảo tư vấn công nghệ thông minh
   - **Cổng thanh toán:** **VNPAY Sandbox** & **PayPal SDK**
-  - **Dịch vụ Email:** **PHPMailer** tự động gửi hóa đơn và thông báo xác nhận đơn hàng
+  - **Dịch vụ Email:** SMTP qua TLS/SSL cho mã OTP khôi phục mật khẩu; email trạng thái đơn hàng tiếp tục dùng PHP `mail()`.
 - **SEO & Social Sharing Prerender:**
   - Đường dẫn thân thiện chuẩn SEO (`/product/:slug`)
   - Server-Side Meta Injector (`Backend/api/common/seo_render.php`) kết hợp Apache `.htaccess` tự động nhận diện bot crawler (Facebook, Zalo, Googlebot) để render thẻ Open Graph / Twitter Card động.
@@ -194,8 +194,9 @@ extension=fileinfo
    3. `Backend/migrations/20261118_chat_enhancements.sql`
    4. `Backend/migrations/20261118_chat_replies_and_delete.sql`
    5. `Backend/migrations/20261126_transactions.sql`
+   6. `Backend/migrations/20261201_password_reset_otps.sql`
 
-   File baseline chỉ tạo cấu trúc, không chèn dữ liệu mẫu; database mới sẽ chưa có sản phẩm hay tài khoản demo. Với database đã được tạo từ `techecommercedb.sql`, **không chạy lại baseline hoặc ba migration chat**; chỉ chạy migration `20261126_transactions.sql` nếu bảng `transactions` chưa tồn tại. Hãy sao lưu database trước khi áp dụng migration.
+   File baseline chỉ tạo cấu trúc, không chèn dữ liệu mẫu; database mới sẽ chưa có sản phẩm hay tài khoản demo. Với database đã được tạo từ `techecommercedb.sql`, **không chạy lại baseline hoặc ba migration chat**; chỉ chạy các migration còn thiếu `20261126_transactions.sql` và `20261201_password_reset_otps.sql` khi bảng tương ứng chưa tồn tại. Hãy sao lưu database trước khi áp dụng migration.
 
 ### 4. Cấu hình file môi trường `.env`
 Tạo một file có tên **`.env`** tại thư mục gốc `E-COMMERCE/` (sao chép nội dung từ `.env.example`):
@@ -216,11 +217,14 @@ VITE_API_URL=http://localhost/TechMart/Backend/api
 GEMINI_API_KEY=your_gemini_api_key_here
 GEMINI_MODEL=gemini-2.5-flash
 
-# Cấu hình gửi mail hóa đơn SMTP (Tùy chọn)
+# Cấu hình SMTP (bắt buộc để gửi OTP đặt lại mật khẩu)
 MAIL_HOST=smtp.gmail.com
-MAIL_PORT=586
+MAIL_PORT=587
 MAIL_USERNAME=your_email@gmail.com
 MAIL_PASSWORD=your_app_password
+MAIL_ENCRYPTION=tls
+MAIL_FROM_ADDRESS=no-reply@example.com
+MAIL_FROM_NAME=LHK Tech
 ```
 
 ### 5. Kết nối Backend với Apache XAMPP
