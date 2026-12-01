@@ -32,7 +32,7 @@ Hệ thống sàn thương mại điện tử chuyên biệt cho các thiết b�
 
 ```text
 E-COMMERCE/
-├── .env                              # Cấu hình môi trường duy nhất (DB, Gemini API, URLs)
+├── .env                              # Cấu hình môi trường riêng (DB, SMTP, Gemini API, URLs)
 ├── .env.example                      # Mẫu cấu hình môi trường chuẩn
 ├── .gitignore
 ├── README.md                         # Tài liệu hướng dẫn cài đặt & vận hành dự án
@@ -42,19 +42,20 @@ E-COMMERCE/
 │   │   ├── env.php                   # Nạp biến môi trường từ .env gốc
 │   │   ├── database.php              # Kết nối PDO Singleton tập trung
 │   │   ├── cors.php                  # Xử lý CORS và Session Cookie
-│   │   ├── mail.php                  # Cấu hình SMTP gửi mail hóa đơn
+│   │   ├── mail.php                  # Cấu hình thông tin gửi email
 │   │   ├── vnpay_create.php          # Cấu hình tạo URL thanh toán VNPAY
 │   │   └── vnpay_return.php          # Xử lý kết quả trả về từ VNPAY
 │   ├── core/                         # Các hàm tiện ích cốt lõi
 │   │   ├── response.php              # Helper JSON Response chuẩn
 │   │   ├── auth_guard.php            # Middleware kiểm tra phiên & quyền hạn
-│   │   └── OrderMailService.php      # Dịch vụ gửi email đơn hàng tự động
+│   │   ├── OrderMailService.php      # Dịch vụ gửi email đơn hàng tự động
+│   │   └── SmtpMailer.php             # Gửi email OTP qua SMTP TLS/SSL
 │   ├── migrations/                   # File SQL di chuyển CSDL & cập nhật cấu trúc
 │   ├── storage/                      # Thư mục lưu trữ ảnh tải lên (tin nhắn chat...)
 │   ├── scripts/                      # Công cụ dòng lệnh CLI (create_admin.php)
 │   └── api/                          # HỆ THỐNG ENDPOINT API CHIA THEO PHÂN HỆ
 │       ├── common/                   # [Public] Danh mục, sản phẩm, Flash Sale, AI Chatbot
-│       ├── auth/                     # [Auth] Đăng nhập, đăng ký, xác thực token
+│       ├── auth/                     # [Auth] Đăng nhập, đăng ký, đặt lại mật khẩu qua OTP
 │       ├── customer/                 # [Customer] Sổ địa chỉ, đặt hàng, lịch sử đơn
 │       ├── chat/                     # [Chat] Hội thoại, tin nhắn thời gian thực
 │       ├── seller/                   # [Seller] Dashboard, sản phẩm, biến thể, đơn shop, doanh thu
@@ -220,12 +221,27 @@ GEMINI_MODEL=gemini-2.5-flash
 # Cấu hình SMTP (bắt buộc để gửi OTP đặt lại mật khẩu)
 MAIL_HOST=smtp.gmail.com
 MAIL_PORT=587
-MAIL_USERNAME=your_email@gmail.com
-MAIL_PASSWORD=your_app_password
+MAIL_USERNAME=your_store_gmail@gmail.com
+MAIL_PASSWORD=your_google_app_password
 MAIL_ENCRYPTION=tls
-MAIL_FROM_ADDRESS=no-reply@example.com
+MAIL_FROM_ADDRESS=your_store_gmail@gmail.com
 MAIL_FROM_NAME=LHK Tech
 ```
+
+#### Tạo App Password cho Gmail gửi OTP
+
+`MAIL_USERNAME` và `MAIL_FROM_ADDRESS` là cùng một Gmail do cửa hàng quản lý, dùng để **gửi email đi**. Khách không cần kết nối Gmail của họ; khi khách yêu cầu đặt lại mật khẩu, hệ thống gửi OTP đến email đã đăng ký trong sàn.
+
+1. Đăng nhập vào Gmail của cửa hàng và bật **Xác minh 2 bước** trong phần Bảo mật Tài khoản Google.
+2. Mở [trang Mật khẩu ứng dụng Google](https://myaccount.google.com/apppasswords), đặt tên như `LHK Tech SMTP`, rồi tạo mật khẩu ứng dụng.
+3. Điền Gmail cửa hàng vào `MAIL_USERNAME` và `MAIL_FROM_ADDRESS`. Điền App Password vào `MAIL_PASSWORD`; nếu Google hiển thị mật khẩu thành các nhóm có dấu cách, bỏ dấu cách và nhập liền các ký tự.
+4. Lưu các giá trị thật trong `.env` cục bộ. Không đưa App Password vào README, Git hoặc chat. Dùng App Password, không dùng mật khẩu đăng nhập Gmail thông thường.
+
+Nếu trang Mật khẩu ứng dụng không khả dụng, tài khoản Google có thể không hỗ trợ tính năng này, ví dụ một số tài khoản cơ quan/trường học hoặc tài khoản bật Advanced Protection.
+
+#### Thử luồng đặt lại mật khẩu
+
+Trước khi thử, chạy migration `Backend/migrations/20261201_password_reset_otps.sql` trên database nếu bảng `password_reset_otps` chưa tồn tại. Sau đó mở `/forgot-password`, nhập email đã đăng ký, kiểm tra hộp thư đến và Spam, rồi nhập OTP cùng mật khẩu mới. OTP có hiệu lực 10 phút và chỉ dùng được một lần.
 
 ### 5. Kết nối Backend với Apache XAMPP
 Để Apache của XAMPP nhận diện được thư mục mã nguồn Backend, mở **Command Prompt (cmd) với quyền Administrator** và chạy lệnh tạo liên kết:
