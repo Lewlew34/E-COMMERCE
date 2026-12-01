@@ -16,6 +16,17 @@ if (!$email) {
     json_error('Vui lòng nhập địa chỉ email hợp lệ.', 422);
 }
 
+$mailConfig = require dirname(__DIR__, 2) . '/config/mail.php';
+$mailConfigured = trim((string) ($mailConfig['host'] ?? '')) !== ''
+    && (int) ($mailConfig['port'] ?? 0) > 0
+    && trim((string) ($mailConfig['username'] ?? '')) !== ''
+    && trim((string) ($mailConfig['password'] ?? '')) !== ''
+    && filter_var((string) ($mailConfig['from_address'] ?? ''), FILTER_VALIDATE_EMAIL) !== false
+    && in_array(strtolower((string) ($mailConfig['encryption'] ?? '')), ['tls', 'ssl'], true);
+if (!$mailConfigured) {
+    json_error('Dịch vụ gửi email chưa được cấu hình đầy đủ. Vui lòng liên hệ quản trị viên.', 503);
+}
+
 $pdo = get_db_connection();
 $emailHash = hash('sha256', $email);
 $ipHash = hash('sha256', (string) ($_SERVER['REMOTE_ADDR'] ?? 'unknown'));
@@ -83,7 +94,7 @@ try {
 
 if ($user && $otp !== null) {
     try {
-        $mailer = new SmtpMailer(require dirname(__DIR__, 2) . '/config/mail.php');
+        $mailer = new SmtpMailer($mailConfig);
         $mailer->send(
             $email,
             'Mã xác minh đặt lại mật khẩu',
