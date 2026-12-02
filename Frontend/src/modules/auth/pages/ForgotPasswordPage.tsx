@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Mail, Lock, KeyRound, ArrowRight, ArrowLeft, CheckCircle2, ShieldCheck, RefreshCw } from 'lucide-react';
 import { useToast } from '../../../contexts/ToastContext';
+import { authApi } from '../../../api';
 
 export const ForgotPasswordPage: React.FC = () => {
   const [step, setStep] = useState<1 | 2 | 3>(1);
@@ -12,6 +13,8 @@ export const ForgotPasswordPage: React.FC = () => {
   const [countdown, setCountdown] = useState(60);
   const [isResendActive, setIsResendActive] = useState(false);
   const [redirectCount, setRedirectCount] = useState(3);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isResending, setIsResending] = useState(false);
 
   const { showToast } = useToast();
   const navigate = useNavigate();
@@ -38,33 +41,45 @@ export const ForgotPasswordPage: React.FC = () => {
     return () => clearInterval(timer);
   }, [step, redirectCount, navigate]);
 
-  const handleRequestOtp = (e: React.FormEvent) => {
+  const handleRequestOtp = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!identifier.trim()) {
-      showToast('Vui lòng nhập email hoặc số điện thoại đã đăng ký!', 'error');
+      showToast('Vui lòng nhập email đã đăng ký!', 'error');
       return;
     }
-    showToast(`Mã xác thực OTP đã được gửi tới ${identifier}. Mã mẫu kiểm thử: 123456`, 'success');
-    setStep(2);
-    setCountdown(60);
-    setIsResendActive(false);
+    setIsSubmitting(true);
+    try {
+      await authApi.requestPasswordReset(identifier.trim());
+      showToast('Nếu email này có tài khoản, mã xác minh sẽ được gửi tới hộp thư.', 'success');
+      setStep(2);
+      setCountdown(60);
+      setIsResendActive(false);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Không thể yêu cầu mã xác minh lúc này.', 'error');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
-  const handleResendOtp = () => {
+  const handleResendOtp = async () => {
     if (!isResendActive) return;
-    setCountdown(60);
-    setIsResendActive(false);
-    showToast('Đã gửi lại mã OTP mới (Mã kiểm thử: 123456)!', 'info');
+    setIsResending(true);
+    try {
+      await authApi.requestPasswordReset(identifier.trim());
+      setCountdown(60);
+      setIsResendActive(false);
+      showToast('Nếu email này có tài khoản, mã mới sẽ được gửi tới hộp thư.', 'info');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Không thể gửi lại mã lúc này.', 'error');
+    } finally {
+      setIsResending(false);
+    }
   };
 
-  const handleResetPassword = (e: React.FormEvent) => {
+  const handleResetPassword = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!otp.trim()) {
-      showToast('Vui lòng nhập mã OTP 6 số!', 'error');
-      return;
-    }
-    if (otp !== '123456' && otp.length < 4) {
-      showToast('Mã OTP không chính xác! Hãy thử nhập: 123456', 'error');
+    if (!/^\d{6}$/.test(otp.trim())) {
+      showToast('Vui lòng nhập mã OTP gồm đúng 6 chữ số!', 'error');
       return;
     }
     if (newPassword.length < 6) {
@@ -76,8 +91,16 @@ export const ForgotPasswordPage: React.FC = () => {
       return;
     }
 
-    showToast('Đặt lại mật khẩu thành công!', 'success');
-    setStep(3);
+    setIsSubmitting(true);
+    try {
+      await authApi.resetPassword(identifier.trim(), otp.trim(), newPassword);
+      showToast('Đặt lại mật khẩu thành công!', 'success');
+      setStep(3);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Không thể đặt lại mật khẩu lúc này.', 'error');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -88,41 +111,42 @@ export const ForgotPasswordPage: React.FC = () => {
         </div>
         <h2 className="text-2xl font-black text-white">Quên Mật Khẩu?</h2>
         <p className="text-xs text-slate-400 mt-1">
-          {step === 1 && 'Nhập email hoặc số điện thoại để nhận mã xác minh OTP'}
+          {step === 1 && 'Nhập email để nhận mã xác minh OTP'}
           {step === 2 && `Nhập mã OTP đã gửi tới ${identifier} và mật khẩu mới`}
           {step === 3 && 'Mật khẩu đã được cập nhật thành công!'}
         </p>
       </div>
 
-      {/* STEP 1: Enter Email / Phone */}
+      {/* STEP 1: Enter Email */}
       {step === 1 && (
         <form onSubmit={handleRequestOtp} className="space-y-4">
           <div>
             <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-              Email hoặc Số điện thoại đăng ký
+              Email đăng ký
             </label>
             <div className="relative">
               <input
-                type="text"
+                type="email"
                 value={identifier}
                 onChange={(e) => setIdentifier(e.target.value)}
-                placeholder="name@techstore.vn hoặc 0987..."
+                placeholder="name@techstore.vn"
                 required
                 className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-sm text-white focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all placeholder:text-slate-500"
               />
               <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
             </div>
             <div className="text-[11px] text-slate-400 mt-1.5">
-              Ví dụ: <code className="text-blue-400">admin@techmart.vn</code> hoặc <code className="text-blue-400">khachhang@techstore.vn</code>
+              Mã có hiệu lực trong 10 phút. Hãy kiểm tra cả thư mục spam.
             </div>
           </div>
 
           <button
             type="submit"
+            disabled={isSubmitting}
             className="w-full py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-sm shadow-lg shadow-blue-600/30 transition-all flex items-center justify-center gap-2 group cursor-pointer"
           >
-            <span>Tiếp tục (Nhận mã OTP)</span>
-            <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
+            <span>{isSubmitting ? 'Đang gửi yêu cầu…' : 'Tiếp tục (Nhận mã OTP)'}</span>
+            {!isSubmitting && <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />}
           </button>
         </form>
       )}
@@ -138,13 +162,13 @@ export const ForgotPasswordPage: React.FC = () => {
               <button
                 type="button"
                 onClick={handleResendOtp}
-                disabled={!isResendActive}
+                disabled={!isResendActive || isResending || isSubmitting}
                 className={`text-[11px] flex items-center gap-1 ${
-                  isResendActive ? 'text-blue-400 hover:underline cursor-pointer' : 'text-slate-500 cursor-not-allowed'
+                  isResendActive && !isResending ? 'text-blue-400 hover:underline cursor-pointer' : 'text-slate-500 cursor-not-allowed'
                 }`}
               >
-                <RefreshCw className={`w-3 h-3 ${!isResendActive ? 'animate-spin' : ''}`} />
-                {isResendActive ? 'Gửi lại mã' : `Gửi lại sau (${countdown}s)`}
+                <RefreshCw className={`w-3 h-3 ${isResending ? 'animate-spin' : ''}`} />
+                {isResending ? 'Đang gửi…' : isResendActive ? 'Gửi lại mã' : `Gửi lại sau (${countdown}s)`}
               </button>
             </div>
             <input
@@ -152,13 +176,10 @@ export const ForgotPasswordPage: React.FC = () => {
               maxLength={6}
               value={otp}
               onChange={(e) => setOtp(e.target.value)}
-              placeholder="Nhập 123456"
+              placeholder="Nhập mã 6 chữ số"
               required
               className="w-full px-4 py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-sm text-white tracking-widest text-center font-mono focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all placeholder:text-slate-500"
             />
-            <div className="text-[11px] text-emerald-400 mt-1 text-center">
-              💡 Gợi ý mã OTP thử nghiệm: <strong>123456</strong>
-            </div>
           </div>
 
           <div>
@@ -205,10 +226,11 @@ export const ForgotPasswordPage: React.FC = () => {
             </button>
             <button
               type="submit"
+              disabled={isSubmitting}
               className="flex-1 py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-sm shadow-lg shadow-blue-600/30 transition-all flex items-center justify-center gap-2 cursor-pointer"
             >
-              <span>Xác nhận đổi mật khẩu</span>
-              <ShieldCheck className="w-4 h-4" />
+              <span>{isSubmitting ? 'Đang xác minh…' : 'Xác nhận đổi mật khẩu'}</span>
+              {!isSubmitting && <ShieldCheck className="w-4 h-4" />}
             </button>
           </div>
         </form>

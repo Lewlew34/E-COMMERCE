@@ -40,6 +40,20 @@ export const authApi = {
     });
   },
 
+  async requestPasswordReset(email: string): Promise<void> {
+    await apiClient<void>('auth/request_password_reset.php', {
+      method: 'POST',
+      body: { email }
+    });
+  },
+
+  async resetPassword(email: string, otp: string, password: string): Promise<void> {
+    await apiClient<void>('auth/reset_password.php', {
+      method: 'POST',
+      body: { email, otp, password }
+    });
+  },
+
   async logout(): Promise<void> {
     await apiClient<void>('auth/logout.php', {
       method: 'POST',

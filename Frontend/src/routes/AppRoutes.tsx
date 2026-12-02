@@ -19,11 +19,14 @@ import { CustomerHomePage } from '../modules/customer/home/pages/CustomerHomePag
 import { CatalogPage } from '../modules/customer/catalog/pages/CatalogPage';
 import { ProductDetailPage } from '../modules/customer/product/pages/ProductDetailPage';
 import { CartPage } from '../modules/customer/cart/pages/CartPage';
+import { CustomerAccountPage } from '../modules/customer/account/pages/CustomerAccountPage';
 import { CheckoutPage } from '../modules/customer/checkout/pages/CheckoutPage';
 import { OrderSuccessPage } from '../modules/customer/checkout/pages/OrderSuccessPage';
 import { OrderFailedPage } from '../modules/customer/checkout/pages/OrderFailedPage';
 import { CustomerOrdersPage } from '../modules/customer/orders/pages/CustomerOrdersPage';
 import { WishlistPage } from '../modules/customer/wishlist/pages/WishlistPage';
+import { ChatInboxPage } from '../modules/chat/pages/ChatInboxPage';
+import { ShowroomPage } from '../modules/customer/showroom/pages/ShowroomPage';
 
 // Admin Pages
 import { AdminDashboardPage } from '../modules/admin/dashboard/pages/AdminDashboardPage';
@@ -56,10 +59,13 @@ export const AppRoutes: React.FC = () => {
         {/* 2.1 Các trang công khai: Khách vãng lai xem và tìm kiếm sản phẩm thoải mái */}
         <Route index element={<CustomerHomePage />} />
         <Route path="catalog" element={<CatalogPage />} />
-        <Route path="product/:id" element={<ProductDetailPage />} />
+        <Route path="product/:slug" element={<ProductDetailPage />} />
+        <Route path="product/id/:id" element={<ProductDetailPage />} />
+        <Route path="showroom" element={<ShowroomPage />} />
 
         {/* 2.2 Các trang bảo vệ: Bắt buộc đăng nhập tài khoản */}
         <Route element={<ProtectedRoute allowedRoles={['customer', 'staff', 'seller', 'admin']} />}>
+          <Route path="account" element={<CustomerAccountPage />} />
           <Route path="cart" element={<CartPage />} />
           <Route path="checkout" element={<CheckoutPage />} />
           <Route path="order-success" element={<OrderSuccessPage />} />
@@ -71,6 +77,9 @@ export const AppRoutes: React.FC = () => {
 
           <Route path="customer/orders" element={<CustomerOrdersPage />} />
           <Route path="wishlist" element={<WishlistPage />} />
+          <Route element={<ProtectedRoute allowedRoles={['customer']} />}>
+            <Route path="customer/messages" element={<ChatInboxPage />} />
+          </Route>
         </Route>
       </Route>
 
@@ -96,6 +105,7 @@ export const AppRoutes: React.FC = () => {
           <Route path="dashboard" element={<SellerDashboardPage />} />
           <Route path="products" element={<SellerProductsPage />} />
           <Route path="orders" element={<SellerOrdersPage />} />
+          <Route path="messages" element={<ChatInboxPage />} />
           <Route path="analytics" element={<SellerAnalyticsPage />} />
           <Route path="*" element={<Navigate to="/seller/dashboard" replace />} />
         </Route>

@@ -35,9 +35,13 @@ declare global {
 }
 
 const API_BASE = API_BASE_URL;
+<<<<<<< HEAD
 const PAYPAL_CLIENT_ID =
     (import.meta as any)?.env?.VITE_PAYPAL_CLIENT_ID ||
     'AZpaQgO0xlBP8TKRdRkCQP9ruQVSZddjjDlydaPg9lSu5VebQ7y9W_sI6zNQY4UuMLJS-aU-o8lMj48i';
+=======
+const PAYPAL_CLIENT_ID = (import.meta as any)?.env?.VITE_PAYPAL_CLIENT_ID || '';
+>>>>>>> origin/main
 
 const LOCATION_DATA: Record<string, string[]> = {
     'TP. Hồ Chí Minh': [
@@ -246,6 +250,10 @@ export function CheckoutPage() {
                     address: userData.address || userData.shippingAddress || userData.street || ''
                 }));
             }
+<<<<<<< HEAD
+=======
+
+>>>>>>> origin/main
         } catch (error) {
             console.error('Lỗi đọc dữ liệu:', error);
         }

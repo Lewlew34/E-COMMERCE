@@ -185,26 +185,59 @@ if ($ownedOrder['payment_status'] !== 'pending' || $ownedOrder['order_status'] !
     send_paypal_json(['success' => false, 'message' => 'Đơn hàng không còn đủ điều kiện thanh toán.'], 409);
 }
 
+<<<<<<< HEAD
 $clientId = paypal_env_val('PAYPAL_CLIENT_ID')
     ?: 'AZpaQgO0xIBP8TKRdRkCQP9ruQVSZddjjDlydaPg9lSu5VebQ7y9W_sl6zNQY4UuMLlS-aU-o8lMj48l';
 $secret = paypal_env_val('PAYPAL_SECRET', 'PAYPAL_CLIENT_SECRET')
     ?: 'EHOVltAIGVx2ksxUmYHF6OT7YitOWxQV0iGUrnGgVGXpFQ60Sd7jrNEKU0LL_u_Sy0IpazXLdGDCcwsP';
 $paypalEnv = strtolower(paypal_env_val('PAYPAL_ENV', 'PAYPAL_MODE') ?: 'sandbox');
+=======
+$clientId = trim((string) ($_ENV['PAYPAL_CLIENT_ID'] ?? getenv('PAYPAL_CLIENT_ID') ?: ''));
+$secret = trim((string) ($_ENV['PAYPAL_SECRET'] ?? getenv('PAYPAL_SECRET') ?: ''));
+$paypalEnv = strtolower(trim((string) ($_ENV['PAYPAL_ENV'] ?? getenv('PAYPAL_ENV') ?: 'sandbox')));
+>>>>>>> origin/main
 $paypalBaseUrl = $paypalEnv === 'live'
     ? 'https://api-m.paypal.com'
     : 'https://api-m.sandbox.paypal.com';
 
+<<<<<<< HEAD
 $appEnv = strtolower(paypal_env_val('APP_ENV') ?: 'development');
 $localSimulationEnabled = filter_var(
     paypal_env_val('PAYPAL_LOCAL_SIMULATION') ?: 'false',
     FILTER_VALIDATE_BOOLEAN
 );
 $isFallbackSandboxOrder = str_starts_with(strtoupper($paypalOrderId), 'PAYPAL-SB-');
+=======
+$isLocalSandboxSim = str_starts_with($paypalOrderId, 'PAYPAL-SBX-');
+$appEnv = strtolower(trim((string) ($_ENV['APP_ENV'] ?? getenv('APP_ENV') ?: 'production')));
+$localSimulationEnabled = filter_var(
+    $_ENV['PAYPAL_LOCAL_SIMULATION'] ?? getenv('PAYPAL_LOCAL_SIMULATION') ?: 'false',
+    FILTER_VALIDATE_BOOLEAN
+);
+$allowLocalSandboxSimulation = $isLocalSandboxSim
+    && $paypalEnv === 'sandbox'
+    && $appEnv !== 'production'
+    && $localSimulationEnabled;
+>>>>>>> origin/main
 
 $payerEmail = $buyerEmailInput !== '' ? $buyerEmailInput : 'sb-vlewv54170525@personal.example.com';
 $grossAmount = max(1, round((float) $ownedOrder['final_amount'] / 25000, 2));
 $currency = 'USD';
 $captureId = $paypalOrderId;
+<<<<<<< HEAD
+=======
+$customRef = null;
+
+if ($allowLocalSandboxSimulation && ($clientId === '' || $secret === '')) {
+    $currency = 'VND';
+} else {
+    if ($clientId === '' || $secret === '') {
+        send_paypal_json([
+            'success' => false,
+            'message' => 'Chưa cấu hình PAYPAL_CLIENT_ID và PAYPAL_SECRET trên backend.',
+        ], 500);
+    }
+>>>>>>> origin/main
 
 $verifyRealOrder = static function () use (
     $paypalBaseUrl,
@@ -282,6 +315,7 @@ $verifyRealOrder = static function () use (
     $captureId = (string) ($purchaseUnit['payments']['captures'][0]['id'] ?? $paypalOrderId);
     $customRef = $purchaseUnit['custom_id']
         ?? ($purchaseUnit['invoice_id'] ?? ($purchaseUnit['reference_id'] ?? null));
+<<<<<<< HEAD
 
     if ($customRef !== null && $customRef !== '' && !in_array((string) $customRef, [(string) $ownedOrder['id'], (string) $ownedOrder['order_code']], true)) {
         return ['ok' => false, 'http' => 409, 'message' => 'Giao dịch PayPal không khớp với đơn hàng cần thanh toán.'];
@@ -316,6 +350,26 @@ if (
     }
 }
 
+=======
+}
+
+if ($isLocalSandboxSim && !$allowLocalSandboxSimulation) {
+    send_paypal_json(['success' => false, 'message' => 'Thanh toán mô phỏng PayPal chưa được bật cho môi trường này.'], 403);
+}
+
+if (!$allowLocalSandboxSimulation
+    && ($customRef === null || !in_array((string) $customRef, [(string) $ownedOrder['id'], (string) $ownedOrder['order_code']], true))) {
+    send_paypal_json(['success' => false, 'message' => 'Giao dịch PayPal không khớp với đơn hàng cần thanh toán.'], 409);
+}
+
+if (!$allowLocalSandboxSimulation) {
+    $expectedUsd = max(1, round((float) $ownedOrder['final_amount'] / 25000, 2));
+    if ($currency !== 'USD' || abs($grossAmount - $expectedUsd) > 0.01) {
+        send_paypal_json(['success' => false, 'message' => 'Số tiền PayPal không khớp với tổng tiền đơn hàng.'], 409);
+    }
+}
+
+>>>>>>> origin/main
 $pdo->beginTransaction();
 
 try {
@@ -382,6 +436,10 @@ try {
             ]);
         }
     } catch (\Throwable $e) {
+<<<<<<< HEAD
+=======
+        // Bỏ qua nếu schema bảng payments khác
+>>>>>>> origin/main
     }
 
     try {

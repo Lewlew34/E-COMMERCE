@@ -30,6 +30,8 @@ export type ProductStatus = 'draft' | 'active' | 'archived' | 'pending_review' |
 
 export interface Product {
   id: number;
+  sellerId?: number | null;
+  shopName?: string | null;
   name: string;
   slug: string;
   brandId: number;
@@ -64,6 +66,8 @@ export interface UserAddress {
   district?: string;
   city: string;
   isDefault?: boolean;
+  lat?: number;
+  lng?: number;
 }
 
 export interface CartItem {

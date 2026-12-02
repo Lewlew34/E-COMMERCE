@@ -125,7 +125,9 @@ export const catalogApi = {
   },
 
   async getProductDetail(idOrSlug: number | string): Promise<Product | null> {
-    const query = typeof idOrSlug === 'number' ? `id=${idOrSlug}` : `slug=${encodeURIComponent(idOrSlug)}`;
+    const trimmed = String(idOrSlug).trim();
+    const isNumeric = typeof idOrSlug === 'number' || (/^\d+$/.test(trimmed) && !isNaN(Number(trimmed)));
+    const query = isNumeric ? `id=${trimmed}` : `slug=${encodeURIComponent(trimmed)}`;
     try {
       interface DetailRaw {
         id: number;
@@ -140,6 +142,8 @@ export const catalogApi = {
         category_id: number;
         category_name: string;
         category_slug: string;
+        seller_id: number | null;
+        shop_name: string | null;
         variants: Array<{
           id: number;
           productId: number;
@@ -156,6 +160,8 @@ export const catalogApi = {
       const data = await apiClient<DetailRaw>(`common/product_detail.php?${query}`);
       return {
         id: Number(data.id),
+        sellerId: data.seller_id == null ? null : Number(data.seller_id),
+        shopName: data.shop_name,
         name: data.name,
         slug: data.slug,
         brandId: Number(data.brand_id),
