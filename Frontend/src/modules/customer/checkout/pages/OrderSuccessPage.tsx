@@ -24,9 +24,9 @@ interface OrderViewModel {
 }
 
 const ORDER_STORAGE_KEYS = [
-  'pendingVNPayOrder',
-  'pendingPayPalOrder',
   'pendingCODOrder',
+  'pendingPayPalOrder',
+  'pendingVNPayOrder',
   'lastOrder',
 ] as const;
 
@@ -56,29 +56,35 @@ function isCodeMatch(candidate: string, targetVariants: string[]): boolean {
   return false;
 }
 
+function detectMethodFromRaw(raw: string): 'cod' | 'vnpay' | 'paypal' | null {
+  const s = String(raw || '').toLowerCase().trim();
+  if (!s) return null;
+  if (s.includes('paypal') || s === 'credit_card') return 'paypal';
+  if (s.includes('vnpay') || s === 'bank_transfer') return 'vnpay';
+  if (s.includes('cod') || s.includes('nhận hàng')) return 'cod';
+  return null;
+}
+
 function resolveMethodLabel(options: {
   paymentParam?: string | null;
   vnpTxnRef?: string | null;
+  vnpResponseCode?: string | null;
   rawMethod?: string | null;
 }): string {
-  const raw = (options.rawMethod || '').toUpperCase().trim();
-  if (raw === 'COD') return 'Thanh toán khi nhận hàng (COD)';
-  if (raw === 'BANK_TRANSFER' || raw === 'VNPAY') return 'VNPay QR Sandbox';
-  if (raw === 'CREDIT_CARD' || raw === 'PAYPAL' || raw === 'PAYPAL_SANDBOX') {
-    return 'Thanh toán Quốc tế PayPal Sandbox';
+  const fromParam = detectMethodFromRaw(options.paymentParam || '');
+  if (fromParam === 'cod') return 'Thanh toán khi nhận hàng (COD)';
+  if (fromParam === 'paypal') return 'Thanh toán Quốc tế PayPal Sandbox';
+  if (fromParam === 'vnpay') return 'VNPay QR Sandbox';
+
+  const fromRaw = detectMethodFromRaw(options.rawMethod || '');
+  if (fromRaw === 'cod') return 'Thanh toán khi nhận hàng (COD)';
+  if (fromRaw === 'paypal') return 'Thanh toán Quốc tế PayPal Sandbox';
+  if (fromRaw === 'vnpay') return 'VNPay QR Sandbox';
+
+  if (options.vnpTxnRef && options.vnpResponseCode) {
+    return 'VNPay QR Sandbox';
   }
 
-  const combined = [
-    options.paymentParam || '',
-    options.rawMethod || '',
-    options.vnpTxnRef ? 'vnpay' : '',
-  ]
-    .join(' ')
-    .toLowerCase();
-
-  if (combined.includes('paypal')) return 'Thanh toán Quốc tế PayPal Sandbox';
-  if (combined.includes('vnpay')) return 'VNPay QR Sandbox';
-  if (combined.includes('cod')) return 'Thanh toán khi nhận hàng (COD)';
   return options.rawMethod || 'Thanh toán khi nhận hàng (COD)';
 }
 
@@ -205,6 +211,8 @@ function findOrderInList(
     ])
   );
 
+  if (variants.length === 0) return null;
+
   for (const item of list) {
     if (!item || typeof item !== 'object') continue;
     const code = String(
@@ -223,19 +231,6 @@ function findOrderInList(
     }
   }
 
-  if (variants.length > 0 && list.length > 0) {
-    const first = list[0];
-    if (first && typeof first === 'object') {
-      const hasItems =
-        Array.isArray(first.items) ||
-        Array.isArray(first.orderItems) ||
-        Array.isArray(first.order_items) ||
-        Array.isArray(first.details) ||
-        Array.isArray(first.products);
-      if (hasItems) return first;
-    }
-  }
-
   return null;
 }
 
@@ -248,6 +243,7 @@ function mapRawOrderToViewModel(
     vnpAmountVnd?: number;
     paymentParam?: string | null;
     vnpTxnRef?: string | null;
+    vnpResponseCode?: string | null;
   }
 ): OrderViewModel {
   const ship =
@@ -380,6 +376,7 @@ function mapRawOrderToViewModel(
     method: resolveMethodLabel({
       paymentParam: fallback.paymentParam,
       vnpTxnRef: fallback.vnpTxnRef,
+      vnpResponseCode: fallback.vnpResponseCode,
       rawMethod:
         rawOrder?.paymentMethod || rawOrder?.payment_method || rawOrder?.method,
     }),
@@ -396,6 +393,8 @@ function findMatchingStoredOrder(
       ...normalizeCodeVariants(targetTxnRef),
     ])
   );
+
+  if (variants.length === 0) return null;
 
   for (let i = 0; i < localStorage.length; i++) {
     const key = localStorage.key(i);
@@ -503,7 +502,9 @@ export const OrderSuccessPage: React.FC = () => {
       (paymentParam || '').toLowerCase() === 'paypal' &&
       statusParam === 'success';
     const isVNPaySuccess =
-      Boolean(vnpTxnRef) && (!vnpResponseCode || vnpResponseCode === '00');
+      Boolean(vnpTxnRef) &&
+      !paymentParam &&
+      (!vnpResponseCode || vnpResponseCode === '00');
     const isCodOrder = (paymentParam || '').toLowerCase() === 'cod';
 
     const matchedSource =
@@ -518,6 +519,7 @@ export const OrderSuccessPage: React.FC = () => {
         vnpAmountVnd,
         paymentParam,
         vnpTxnRef,
+        vnpResponseCode,
       });
       setOrderData(vm);
       const persistKey = vm.orderCode || orderCodeParam || txnIdParam;
@@ -550,6 +552,7 @@ export const OrderSuccessPage: React.FC = () => {
         method: resolveMethodLabel({
           paymentParam,
           vnpTxnRef,
+          vnpResponseCode,
         }),
       };
       setOrderData(vm);
@@ -638,7 +641,7 @@ export const OrderSuccessPage: React.FC = () => {
               {orderData.bankTranNo ? (
                 <>
                   {' '}
-                  • Mã ngân hàng:{' '}
+- Mã ngân hàng:{' '}
                   <span className="font-bold text-slate-800">
                     {orderData.bankTranNo}
                   </span>
@@ -710,7 +713,7 @@ export const OrderSuccessPage: React.FC = () => {
           ) : (
             <div className="py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
               <span>
-                Đơn hàng đã thanh toán thành công qua cổng VNPay. Xem chi tiết từng sản phẩm trong mục Lịch sử đơn hàng.
+                Đơn hàng đã được ghi nhận qua {orderData.method}. Xem chi tiết từng sản phẩm trong mục Lịch sử đơn hàng.
               </span>
               <Link
                 to="/customer/orders"

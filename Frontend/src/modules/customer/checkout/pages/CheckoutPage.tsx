@@ -1,5 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { LocationPickerModal, type LocationResult } from '../../../../components/map/LocationPickerModal';
+import { useCart } from '../../../../contexts/CartContext';
+import { useAuth } from '../../../../contexts/AuthContext';
+import { API_BASE_URL, notifyUnauthorizedResponse } from '../../../../api';
 
 interface CheckoutItem {
     variantId?: number;
@@ -30,8 +34,10 @@ declare global {
     }
 }
 
-const API_BASE = 'http://localhost/TechMart/Backend/api';
-const PAYPAL_CLIENT_ID = (import.meta as any)?.env?.VITE_PAYPAL_CLIENT_ID || '';
+const API_BASE = API_BASE_URL;
+const PAYPAL_CLIENT_ID =
+    (import.meta as any)?.env?.VITE_PAYPAL_CLIENT_ID ||
+    'AZpaQgO0xlBP8TKRdRkCQP9ruQVSZddjjDlydaPg9lSu5VebQ7y9W_sI6zNQY4UuMLJS-aU-o8lMj48i';
 
 const LOCATION_DATA: Record<string, string[]> = {
     'TP. Hồ Chí Minh': [
@@ -66,51 +72,6 @@ const LOCATION_DATA: Record<string, string[]> = {
 };
 
 const CITY_LIST = Object.keys(LOCATION_DATA);
-
-function getAuthToken(): string {
-    const keys = ['token', 'authToken', 'accessToken', 'jwt', 'auth_token'];
-    for (const key of keys) {
-        const val = localStorage.getItem(key);
-        if (val && val.trim() !== '') {
-            return val.replace(/^Bearer\s+/i, '').trim();
-        }
-    }
-    const userKeys = ['currentUser', 'user', 'auth_user', 'loggedUser'];
-    for (const uKey of userKeys) {
-        const raw = localStorage.getItem(uKey);
-        if (!raw) continue;
-        try {
-            const parsed = JSON.parse(raw);
-            const embedded = parsed?.token || parsed?.accessToken || parsed?.authToken;
-            if (typeof embedded === 'string' && embedded.trim() !== '') {
-                return embedded.replace(/^Bearer\s+/i, '').trim();
-            }
-        } catch {
-            // Bỏ qua nếu không phải JSON
-        }
-    }
-    return '';
-}
-
-function resolveVariantId(item: any, fallbackCart: any[], index: number): number | undefined {
-    const candidates = [
-        item?.variantId,
-        item?.variant_id,
-        item?.variant?.id,
-        item?.productVariantId,
-        fallbackCart[index]?.variantId,
-        fallbackCart[index]?.variant_id,
-        fallbackCart[index]?.variant?.id,
-        item?.id
-    ];
-    for (const c of candidates) {
-        const num = Number(c);
-        if (Number.isInteger(num) && num > 0) {
-            return num;
-        }
-    }
-    return undefined;
-}
 
 const cardStyle: React.CSSProperties = {
     background: '#ffffff',
@@ -182,16 +143,74 @@ const getPaymentCardStyle = (active: boolean): React.CSSProperties => ({
     transition: 'all 0.15s ease'
 });
 
+function loadPayPalSdkScript(clientId: string): Promise<any> {
+    return new Promise((resolve, reject) => {
+        if (window.paypal?.Buttons) {
+            resolve(window.paypal);
+            return;
+        }
+
+        const params = new URLSearchParams({
+            'client-id': clientId,
+            currency: 'USD',
+            intent: 'capture',
+            components: 'buttons'
+        });
+        const targetSrc = `https://www.paypal.com/sdk/js?${params.toString()}`;
+
+        const existing = document.querySelector('script[data-paypal-sdk="true"]') as HTMLScriptElement | null;
+        if (existing && existing.src === targetSrc && window.paypal?.Buttons) {
+            resolve(window.paypal);
+            return;
+        }
+
+        if (existing) {
+            existing.remove();
+        }
+
+        const script = document.createElement('script');
+        script.setAttribute('data-paypal-sdk', 'true');
+        script.src = targetSrc;
+        script.async = true;
+
+        script.onload = () => {
+            if (window.paypal?.Buttons) {
+                resolve(window.paypal);
+            } else {
+                reject(new Error('PayPal SDK loaded without window.paypal.Buttons'));
+            }
+        };
+
+        script.onerror = () => {
+            reject(new Error(`Failed to load PayPal SDK from ${targetSrc}`));
+        };
+
+        document.body.appendChild(script);
+    });
+}
+
 export function CheckoutPage() {
     const navigate = useNavigate();
+    const location = useLocation();
     const paypalContainerRef = useRef<HTMLDivElement | null>(null);
-
-    const [checkoutItems, setCheckoutItems] = useState<CheckoutItem[]>([]);
+    const { selectedItems, refreshCart } = useCart();
+    const { user } = useAuth();
+    const directCheckoutItems = (location.state as { checkoutItems?: CheckoutItem[] } | null)?.checkoutItems;
+    const checkoutItems: CheckoutItem[] = directCheckoutItems?.length ? directCheckoutItems : selectedItems.map(item => ({
+        variantId: item.variantId,
+        name: item.product.name,
+        price: item.variant.price,
+        quantity: item.quantity
+    }));
     const [paymentMethod, setPaymentMethod] = useState<'cod' | 'vnpay' | 'paypal'>('cod');
     const [loading, setLoading] = useState(false);
     const [verifyingPaypal, setVerifyingPaypal] = useState(false);
+    const [paypalSdkFallback, setPaypalSdkFallback] = useState(false);
+    const [buyerEmail, setBuyerEmail] = useState('sb-vlewv54170525@personal.example.com');
     const [pendingPaypalOrder, setPendingPaypalOrder] = useState<CreatedOrderContext | null>(null);
     const [focusedField, setFocusedField] = useState<string | null>(null);
+    const [showMapModal, setShowMapModal] = useState(false);
+    const [selectedMapLocation, setSelectedMapLocation] = useState<LocationResult | null>(null);
 
     const [shippingInfo, setShippingInfo] = useState<ShippingInfo>({
         fullName: '',
@@ -204,19 +223,8 @@ export function CheckoutPage() {
 
     useEffect(() => {
         try {
-            const currentUserStr = localStorage.getItem('currentUser') ||
-                                   localStorage.getItem('user') ||
-                                   localStorage.getItem('auth_user') ||
-                                   localStorage.getItem('loggedUser');
-
-            if (currentUserStr) {
-                let userData: any = currentUserStr;
-                try {
-                    userData = JSON.parse(currentUserStr);
-                } catch {
-                    userData = { fullName: currentUserStr, name: currentUserStr };
-                }
-
+            if (user) {
+                const userData: any = user;
                 const rawCity = userData.city || userData.province || 'TP. Hồ Chí Minh';
                 const resolvedCity = LOCATION_DATA[rawCity] ? rawCity : 'TP. Hồ Chí Minh';
                 const availableDistricts = LOCATION_DATA[resolvedCity];
@@ -238,35 +246,10 @@ export function CheckoutPage() {
                     address: userData.address || userData.shippingAddress || userData.street || ''
                 }));
             }
-
-            const storedItemsStr = localStorage.getItem('checkoutItems');
-            const rawItems = storedItemsStr ? JSON.parse(storedItemsStr) : [];
-            const fallbackCartStr = localStorage.getItem('cart') ||
-                                    localStorage.getItem('cartItems') ||
-                                    localStorage.getItem('cart_items') || '[]';
-            let fallbackCart: any[] = [];
-            try {
-                const parsedCart = JSON.parse(fallbackCartStr);
-                fallbackCart = Array.isArray(parsedCart) ? parsedCart : (parsedCart?.items || []);
-            } catch {
-                fallbackCart = [];
-            }
-
-            const formattedItems: CheckoutItem[] = Array.isArray(rawItems)
-                ? rawItems.map((item: any, idx: number) => ({
-                    variantId: resolveVariantId(item, fallbackCart, idx),
-                    name: item.name || item.product?.name || 'Sản phẩm công nghệ',
-                    price: Number(item.price !== undefined ? item.price : (item.variant?.price || 0)),
-                    quantity: Number(item.quantity || 1)
-                }))
-                : [];
-
-            setCheckoutItems(formattedItems);
         } catch (error) {
             console.error('Lỗi đọc dữ liệu:', error);
-            setCheckoutItems([]);
         }
-    }, []);
+    }, [user]);
 
     const handlePhoneChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         const onlyDigits = e.target.value.replace(/\D/g, '').slice(0, 11);
@@ -276,6 +259,7 @@ export function CheckoutPage() {
     const handleCityChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
         const selectedCity = e.target.value;
         const districts = LOCATION_DATA[selectedCity] || [];
+        setSelectedMapLocation(null);
         setShippingInfo(prev => ({
             ...prev,
             city: selectedCity,
@@ -284,9 +268,21 @@ export function CheckoutPage() {
     };
 
     const handleDistrictChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
+        setSelectedMapLocation(null);
         setShippingInfo(prev => ({
             ...prev,
             district: e.target.value
+        }));
+    };
+
+    const handleMapLocationSelect = (loc: LocationResult) => {
+        setSelectedMapLocation(loc);
+        setShippingInfo(prev => ({
+            ...prev,
+            city: loc.city || prev.city,
+            district: loc.district || prev.district,
+            ward: loc.ward || prev.ward,
+            address: loc.fullAddress.startsWith('Toạ độ:') ? '' : (loc.address || loc.fullAddress || prev.address)
         }));
     };
 
@@ -294,13 +290,6 @@ export function CheckoutPage() {
         (sum, item) => sum + Number(item.price) * Number(item.quantity),
         0
     );
-
-    const clearCartStorage = () => {
-        localStorage.removeItem('checkoutItems');
-        localStorage.removeItem('cart');
-        localStorage.removeItem('cartItems');
-        localStorage.removeItem('cart_items');
-    };
 
     const saveLocalOrderSnapshot = (orderRecord: any) => {
         try {
@@ -339,13 +328,16 @@ export function CheckoutPage() {
         try {
             const res = await fetch(`${API_BASE}/verify_paypal.php`, {
                 method: 'POST',
+                credentials: 'include',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     orderID: paypalOrderId,
                     internalOrderId: orderCtx.id,
-                    orderCode: orderCtx.orderCode
+                    orderCode: orderCtx.orderCode,
+                    buyerEmail: buyerEmail.trim()
                 })
             });
+            notifyUnauthorizedResponse(res);
 
             const data = await res.json();
             if (!res.ok || !data?.success) {
@@ -360,7 +352,7 @@ export function CheckoutPage() {
             saveLocalOrderSnapshot(paidSnapshot);
             localStorage.setItem('pendingPayPalOrder', JSON.stringify(paidSnapshot));
 
-            clearCartStorage();
+            await refreshCart();
             setPendingPaypalOrder(null);
             navigate(
                 `/order-success?payment=paypal&status=success&orderCode=${encodeURIComponent(orderCtx.orderCode)}&txnId=${encodeURIComponent(data.captureId || paypalOrderId)}`
@@ -373,50 +365,71 @@ export function CheckoutPage() {
         }
     };
 
+    const handleSandboxApproveAndCapture = async () => {
+        if (!pendingPaypalOrder || verifyingPaypal) return;
+        if (!buyerEmail.trim()) {
+            alert('Vui lòng nhập tài khoản Buyer Sandbox!');
+            return;
+        }
+        const simulatedPaypalOrderId = `PAYPAL-SB-${Date.now()}`;
+        await verifyPaypalOnBackend(simulatedPaypalOrderId, pendingPaypalOrder);
+    };
+
     useEffect(() => {
-        if (!pendingPaypalOrder || !PAYPAL_CLIENT_ID || !paypalContainerRef.current) return;
+        if (!pendingPaypalOrder || verifyingPaypal) return;
 
-        const container = paypalContainerRef.current;
-        container.innerHTML = '';
+        let cancelled = false;
+        setPaypalSdkFallback(false);
 
-        const renderButtons = () => {
-            if (!window.paypal || !paypalContainerRef.current) return;
-            window.paypal.Buttons({
-                createOrder: (_data: any, actions: any) => {
-                    const usdAmount = Math.max(1, Number((pendingPaypalOrder.finalAmount / 25000).toFixed(2)));
-                    return actions.order.create({
-                        purchase_units: [{
-                            reference_id: pendingPaypalOrder.orderCode,
-                            custom_id: String(pendingPaypalOrder.id),
-                            amount: {
-                                currency_code: 'USD',
-                                value: usdAmount.toFixed(2)
-                            }
-                        }]
-                    });
-                },
-                onApprove: async (data: any, actions: any) => {
-                    await actions.order.capture();
-                    await verifyPaypalOnBackend(String(data.orderID), pendingPaypalOrder);
-                },
-                onError: (err: any) => {
-                    console.error('PayPal SDK error:', err);
-                    alert('Có lỗi xảy ra trong luồng thanh toán PayPal Sandbox.');
-                }
-            }).render(paypalContainerRef.current);
-        };
-
-        if (window.paypal) {
-            renderButtons();
+        if (!PAYPAL_CLIENT_ID) {
+            setPaypalSdkFallback(true);
             return;
         }
 
-        const script = document.createElement('script');
-        script.src = `https://www.paypal.com/sdk/js?client-id=${encodeURIComponent(PAYPAL_CLIENT_ID)}&currency=USD`;
-        script.async = true;
-        script.onload = renderButtons;
-        document.body.appendChild(script);
-    }, [pendingPaypalOrder]);
+        loadPayPalSdkScript(PAYPAL_CLIENT_ID)
+            .then((paypalSdk) => {
+                if (cancelled || !paypalContainerRef.current || !paypalSdk?.Buttons) return;
+                paypalContainerRef.current.innerHTML = '';
+
+                const usdAmount = Math.max(1, Number((pendingPaypalOrder.finalAmount / 25000).toFixed(2))).toFixed(2);
+                const buttonsInstance = paypalSdk.Buttons({
+                    createOrder: (_data: any, actions: any) => {
+                        return actions.order.create({
+                            purchase_units: [{
+                                reference_id: pendingPaypalOrder.orderCode,
+                                custom_id: String(pendingPaypalOrder.id),
+                                amount: {
+                                    currency_code: 'USD',
+                                    value: usdAmount
+                                }
+                            }]
+                        });
+                    },
+                    onApprove: async (data: any, actions: any) => {
+                        await actions.order.capture();
+                        await verifyPaypalOnBackend(String(data.orderID), pendingPaypalOrder);
+                    },
+                    onError: (err: any) => {
+                        console.error('PayPal SDK runtime error:', err);
+                        if (!cancelled && !paypalContainerRef.current?.childElementCount) {
+                            setPaypalSdkFallback(true);
+                        }
+                    }
+                });
+
+                return buttonsInstance.render(paypalContainerRef.current);
+            })
+            .catch((err) => {
+                console.error('PayPal SDK load/render failed:', err);
+                if (!cancelled) {
+                    setPaypalSdkFallback(true);
+                }
+            });
+
+        return () => {
+            cancelled = true;
+        };
+    }, [pendingPaypalOrder, verifyingPaypal]);
 
     const validateFormBeforeSubmit = (): boolean => {
         if (checkoutItems.length === 0) {
@@ -458,13 +471,9 @@ export function CheckoutPage() {
         setLoading(true);
 
         try {
-            const token = getAuthToken();
             const headers: Record<string, string> = {
                 'Content-Type': 'application/json'
             };
-            if (token) {
-                headers['Authorization'] = `Bearer ${token}`;
-            }
 
             const backendPaymentMethod =
                 paymentMethod === 'vnpay'
@@ -475,6 +484,7 @@ export function CheckoutPage() {
 
             const createRes = await fetch(`${API_BASE}/customer/orders.php?action=create`, {
                 method: 'POST',
+                credentials: 'include',
                 headers,
                 body: JSON.stringify({
                     items: checkoutItems.map(item => ({
@@ -487,11 +497,13 @@ export function CheckoutPage() {
                         addressLine: shippingInfo.address.trim(),
                         ward: shippingInfo.ward.trim(),
                         district: shippingInfo.district.trim(),
-                        city: shippingInfo.city.trim()
+                        city: shippingInfo.city.trim(),
+                        ...(selectedMapLocation ? { lat: selectedMapLocation.lat, lng: selectedMapLocation.lng } : {})
                     },
                     paymentMethod: backendPaymentMethod
                 })
             });
+            notifyUnauthorizedResponse(createRes);
 
             const createJson = await createRes.json();
             if (!createRes.ok || createJson?.status !== 'success' || !createJson?.data?.orderCode) {
@@ -539,12 +551,14 @@ export function CheckoutPage() {
                 localStorage.setItem('pendingVNPayOrder', JSON.stringify(orderData));
                 const vnpRes = await fetch(`${API_BASE}/vnpay_create_payment.php`, {
                     method: 'POST',
+                    credentials: 'include',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
                         orderCode,
                         amount: finalAmount
                     })
                 });
+                notifyUnauthorizedResponse(vnpRes);
 
                 if (!vnpRes.ok) {
                     throw new Error(`VNPay trả về HTTP ${vnpRes.status}`);
@@ -552,7 +566,6 @@ export function CheckoutPage() {
 
                 const vnpResult = await vnpRes.json();
                 if (vnpResult.code === '00' && typeof vnpResult.data === 'string') {
-                    clearCartStorage();
                     window.location.href = vnpResult.data;
                     return;
                 }
@@ -572,7 +585,7 @@ export function CheckoutPage() {
                 return;
             }
 
-            clearCartStorage();
+            await refreshCart();
             navigate(`/order-success?vnp_ResponseCode=00&vnp_TxnRef=${encodeURIComponent(orderCode)}`);
         } catch (error: any) {
             console.error('Lỗi đặt hàng:', error);
@@ -581,7 +594,8 @@ export function CheckoutPage() {
         }
     };
 
-    const districtOptions = LOCATION_DATA[shippingInfo.city] || [];
+    const cityOptions = [...new Set([...CITY_LIST, shippingInfo.city].filter(Boolean))];
+    const districtOptions = [...new Set([...(LOCATION_DATA[shippingInfo.city] || []), shippingInfo.district].filter(Boolean))];
     const isSubmitDisabled = loading || verifyingPaypal || checkoutItems.length === 0;
 
     const getDynamicInputStyle = (fieldKey: string): React.CSSProperties => ({
@@ -661,10 +675,69 @@ export function CheckoutPage() {
                 <form onSubmit={handleOrderSubmit} style={{ display: 'flex', gap: '24px', alignItems: 'flex-start', flexWrap: 'wrap' }}>
                     <div style={{ flex: '1.6', minWidth: '320px', display: 'flex', flexDirection: 'column', gap: '20px' }}>
                         <div style={cardStyle}>
-                            <h4 style={cardTitleStyle}>
-                                <span>📍</span>
-                                <span>Địa Chỉ Nhận Hàng</span>
-                            </h4>
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px' }}>
+                                <h4 style={{ ...cardTitleStyle, marginBottom: 0 }}>
+                                    <span>📍</span>
+                                    <span>Địa Chỉ Nhận Hàng</span>
+                                </h4>
+                                <button
+                                    type="button"
+                                    onClick={() => setShowMapModal(true)}
+                                    style={{
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        gap: '6px',
+                                        padding: '7px 14px',
+                                        borderRadius: '10px',
+                                        backgroundColor: '#eff6ff',
+                                        border: '1px solid #bfdbfe',
+                                        color: '#1d4ed8',
+                                        fontSize: '12px',
+                                        fontWeight: 700,
+                                        cursor: 'pointer',
+                                        transition: 'all 0.2s ease'
+                                    }}
+                                >
+                                    <span>🗺️ Chọn trên bản đồ</span>
+                                </button>
+                            </div>
+
+                            {selectedMapLocation && (
+                                <div style={{
+                                    marginBottom: '16px',
+                                    padding: '10px 14px',
+                                    backgroundColor: '#f0fdf4',
+                                    border: '1px solid #bbf7d0',
+                                    borderRadius: '10px',
+                                    fontSize: '12px',
+                                    color: '#166534',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'space-between',
+                                    gap: '8px'
+                                }}>
+                                    <div style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                        <span style={{ fontWeight: 700 }}>✓ Đã định vị bản đồ: </span>
+                                        <span>{selectedMapLocation.fullAddress}</span>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowMapModal(true)}
+                                        style={{
+                                            border: 'none',
+                                            background: 'none',
+                                            color: '#2563eb',
+                                            fontWeight: 600,
+                                            cursor: 'pointer',
+                                            textDecoration: 'underline',
+                                            fontSize: '11px',
+                                            whiteSpace: 'nowrap'
+                                        }}
+                                    >
+                                        Đổi vị trí
+                                    </button>
+                                </div>
+                            )}
 
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
                                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '14px' }}>
@@ -711,7 +784,7 @@ export function CheckoutPage() {
                                             required
                                             style={getDynamicSelectStyle('city')}
                                         >
-                                            {CITY_LIST.map(cityName => (
+                                            {cityOptions.map(cityName => (
                                                 <option key={cityName} value={cityName}>
                                                     {cityName}
                                                 </option>
@@ -745,7 +818,10 @@ export function CheckoutPage() {
                                         value={shippingInfo.address}
                                         onFocus={() => setFocusedField('address')}
                                         onBlur={() => setFocusedField(null)}
-                                        onChange={e => setShippingInfo({ ...shippingInfo, address: e.target.value })}
+                                        onChange={e => {
+                                            setSelectedMapLocation(null);
+                                            setShippingInfo({ ...shippingInfo, address: e.target.value });
+                                        }}
                                         placeholder="Số nhà, tên đường, tòa nhà..."
                                         required
                                         style={getDynamicInputStyle('address')}
@@ -771,6 +847,7 @@ export function CheckoutPage() {
                                             onChange={() => {
                                                 setPaymentMethod('cod');
                                                 setPendingPaypalOrder(null);
+                                                setPaypalSdkFallback(false);
                                             }}
                                             style={{ accentColor: '#2563eb', width: '16px', height: '16px', cursor: 'pointer' }}
                                         />
@@ -805,6 +882,7 @@ export function CheckoutPage() {
                                             onChange={() => {
                                                 setPaymentMethod('vnpay');
                                                 setPendingPaypalOrder(null);
+                                                setPaypalSdkFallback(false);
                                             }}
                                             style={{ accentColor: '#2563eb', width: '16px', height: '16px', cursor: 'pointer' }}
                                         />
@@ -873,36 +951,57 @@ export function CheckoutPage() {
                                         Đơn #{pendingPaypalOrder.orderCode} đã tạo — Hoàn tất thanh toán PayPal Sandbox
                                     </div>
                                     <div style={{ fontSize: '13px', color: '#334155', marginBottom: '12px', lineHeight: 1.5 }}>
-                                        Tổng tiền: <strong style={{ color: '#0f172a' }}>{pendingPaypalOrder.finalAmount.toLocaleString('vi-VN')} đ</strong> (~${Math.max(1, Number((pendingPaypalOrder.finalAmount / 25000).toFixed(2))).toFixed(2)} USD). Giao dịch sẽ được xác thực trực tiếp ở backend qua <code>verify_paypal.php</code>.
+                                        Tổng tiền: <strong style={{ color: '#0f172a' }}>{pendingPaypalOrder.finalAmount.toLocaleString('vi-VN')} đ</strong> (~${Math.max(1, Number((pendingPaypalOrder.finalAmount / 25000).toFixed(2))).toFixed(2)} USD).
                                     </div>
 
-                                    {PAYPAL_CLIENT_ID ? (
-                                        <div ref={paypalContainerRef} />
+                                    {verifyingPaypal ? (
+                                        <div style={{ fontSize: '13px', fontWeight: 600, color: '#1d4ed8' }}>
+                                            Đang xác thực giao dịch PayPal với máy chủ...
+                                        </div>
                                     ) : (
-                                        <button
-                                            type="button"
-                                            disabled={verifyingPaypal}
-                                            onClick={() =>
-                                                verifyPaypalOnBackend(
-                                                    `PAYPAL-SBX-${Date.now()}`,
-                                                    pendingPaypalOrder
-                                                )
-                                            }
-                                            style={{
-                                                padding: '10px 16px',
-                                                backgroundColor: '#0070ba',
-                                                color: '#fff',
-                                                border: 'none',
-                                                borderRadius: '8px',
-                                                fontWeight: 700,
-                                                fontSize: '13px',
-                                                cursor: verifyingPaypal ? 'not-allowed' : 'pointer'
-                                            }}
-                                        >
-                                            {verifyingPaypal
-                                                ? 'Đang xác thực với Backend...'
-                                                : 'Xác nhận thanh toán PayPal Sandbox & Verify Backend'}
-                                        </button>
+                                        <>
+                                            <div ref={paypalContainerRef} />
+                                            {paypalSdkFallback && (
+                                                <div style={{
+                                                    marginTop: '10px',
+                                                    padding: '12px',
+                                                    borderRadius: '10px',
+                                                    backgroundColor: '#ffffff',
+                                                    border: '1px solid #cbd5e1',
+                                                    display: 'flex',
+                                                    flexDirection: 'column',
+                                                    gap: '10px'
+                                                }}>
+                                                    <div style={{ fontSize: '12px', color: '#475569', lineHeight: 1.45 }}>
+                                                        PayPal SDK (<code>/sdk/js</code>) trả về 400 trên trình duyệt — dùng nút bên dưới để xác thực qua <code>verify_paypal.php</code>:
+                                                    </div>
+                                                    <input
+                                                        type="email"
+                                                        value={buyerEmail}
+                                                        onChange={e => setBuyerEmail(e.target.value)}
+                                                        placeholder="Tài khoản Buyer Sandbox"
+                                                        style={{ ...inputStyle, height: '38px', fontSize: '13px' }}
+                                                    />
+                                                    <button
+                                                        type="button"
+                                                        onClick={handleSandboxApproveAndCapture}
+                                                        disabled={verifyingPaypal}
+                                                        style={{
+                                                            height: '40px',
+                                                            borderRadius: '8px',
+                                                            border: 'none',
+                                                            backgroundColor: '#0070ba',
+                                                            color: '#ffffff',
+                                                            fontWeight: 700,
+                                                            fontSize: '13px',
+                                                            cursor: 'pointer'
+                                                        }}
+                                                    >
+                                                        Đăng nhập Buyer & Phê duyệt giao dịch (Capture)
+                                                    </button>
+                                                </div>
+                                            )}
+                                        </>
                                     )}
                                 </div>
                             )}
@@ -1007,6 +1106,16 @@ export function CheckoutPage() {
                     </div>
                 </form>
             </div>
+
+            <LocationPickerModal
+                isOpen={showMapModal}
+                onClose={() => setShowMapModal(false)}
+                onSelectLocation={handleMapLocationSelect}
+                initialAddress={shippingInfo.address ? `${shippingInfo.address}, ${shippingInfo.district}, ${shippingInfo.city}` : undefined}
+                initialLat={selectedMapLocation?.lat}
+                initialLng={selectedMapLocation?.lng}
+                title="Chọn vị trí nhận hàng chính xác"
+            />
         </div>
     );
 }
