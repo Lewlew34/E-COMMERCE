@@ -35,13 +35,9 @@ declare global {
 }
 
 const API_BASE = API_BASE_URL;
-<<<<<<< HEAD
 const PAYPAL_CLIENT_ID =
     (import.meta as any)?.env?.VITE_PAYPAL_CLIENT_ID ||
     'AZpaQgO0xlBP8TKRdRkCQP9ruQVSZddjjDlydaPg9lSu5VebQ7y9W_sI6zNQY4UuMLJS-aU-o8lMj48i';
-=======
-const PAYPAL_CLIENT_ID = (import.meta as any)?.env?.VITE_PAYPAL_CLIENT_ID || '';
->>>>>>> origin/main
 
 const LOCATION_DATA: Record<string, string[]> = {
     'TP. Hồ Chí Minh': [
@@ -250,10 +246,6 @@ export function CheckoutPage() {
                     address: userData.address || userData.shippingAddress || userData.street || ''
                 }));
             }
-<<<<<<< HEAD
-=======
-
->>>>>>> origin/main
         } catch (error) {
             console.error('Lỗi đọc dữ liệu:', error);
         }
@@ -331,7 +323,11 @@ export function CheckoutPage() {
         }
     };
 
-    const verifyPaypalOnBackend = async (paypalOrderId: string, orderCtx: CreatedOrderContext) => {
+    const verifyPaypalOnBackend = async (
+        paypalOrderId: string,
+        orderCtx: CreatedOrderContext,
+        captureIdFromSdk?: string
+    ) => {
         setVerifyingPaypal(true);
         try {
             const res = await fetch(`${API_BASE}/verify_paypal.php`, {
@@ -340,6 +336,7 @@ export function CheckoutPage() {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     orderID: paypalOrderId,
+                    captureId: captureIdFromSdk || undefined,
                     internalOrderId: orderCtx.id,
                     orderCode: orderCtx.orderCode,
                     buyerEmail: buyerEmail.trim()
@@ -352,10 +349,11 @@ export function CheckoutPage() {
                 throw new Error(data?.message || data?.error || 'Xác thực giao dịch PayPal ở backend thất bại.');
             }
 
+            const finalTxnId = data.captureId || captureIdFromSdk || paypalOrderId;
             const paidSnapshot = {
                 ...orderCtx.orderData,
                 paymentStatus: 'paid',
-                transactionId: data.captureId || paypalOrderId
+                transactionId: finalTxnId
             };
             saveLocalOrderSnapshot(paidSnapshot);
             localStorage.setItem('pendingPayPalOrder', JSON.stringify(paidSnapshot));
@@ -363,7 +361,7 @@ export function CheckoutPage() {
             await refreshCart();
             setPendingPaypalOrder(null);
             navigate(
-                `/order-success?payment=paypal&status=success&orderCode=${encodeURIComponent(orderCtx.orderCode)}&txnId=${encodeURIComponent(data.captureId || paypalOrderId)}`
+                `/order-success?payment=paypal&status=success&orderCode=${encodeURIComponent(orderCtx.orderCode)}&txnId=${encodeURIComponent(finalTxnId)}`
             );
         } catch (err: any) {
             console.error('Lỗi xác thực PayPal:', err);
@@ -414,8 +412,10 @@ export function CheckoutPage() {
                         });
                     },
                     onApprove: async (data: any, actions: any) => {
-                        await actions.order.capture();
-                        await verifyPaypalOnBackend(String(data.orderID), pendingPaypalOrder);
+                        const captureDetails = await actions.order.capture();
+                        const sdkCaptureId =
+                            captureDetails?.purchase_units?.[0]?.payments?.captures?.[0]?.id || undefined;
+                        await verifyPaypalOnBackend(String(data.orderID), pendingPaypalOrder, sdkCaptureId);
                     },
                     onError: (err: any) => {
                         console.error('PayPal SDK runtime error:', err);
@@ -437,7 +437,7 @@ export function CheckoutPage() {
         return () => {
             cancelled = true;
         };
-    }, [pendingPaypalOrder, verifyingPaypal]);
+    }, [pendingPaypalOrder?.orderCode, verifyingPaypal]);
 
     const validateFormBeforeSubmit = (): boolean => {
         if (checkoutItems.length === 0) {
@@ -981,7 +981,7 @@ export function CheckoutPage() {
                                                     gap: '10px'
                                                 }}>
                                                     <div style={{ fontSize: '12px', color: '#475569', lineHeight: 1.45 }}>
-                                                        PayPal SDK (<code>/sdk/js</code>) trả về 400 trên trình duyệt — dùng nút bên dưới để xác thực qua <code>verify_paypal.php</code>:
+                                                        Không thể tải PayPal SDK từ trình duyệt — dùng nút mô phỏng bên dưới để test luồng nội bộ:
                                                     </div>
                                                     <input
                                                         type="email"

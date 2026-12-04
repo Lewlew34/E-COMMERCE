@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Package,
@@ -12,7 +12,8 @@ import {
   CreditCard,
   Trash2,
   CheckSquare,
-  Square
+  Square,
+  RotateCcw
 } from 'lucide-react';
 import { customerOrderApi, notifyUnauthorizedResponse } from '../../../../api';
 import type { Order, OrderStatus } from '../../../../types/ecommerce.types';
@@ -20,11 +21,10 @@ import { formatCurrencyVN } from '../../../../utils/format';
 import { useToast } from '../../../../contexts/ToastContext';
 
 const CANCELLED_CODES_STORAGE_KEY = 'cancelled_vnpay_order_codes';
-const CUSTOMER_ORDERS_API_BASE =
-  (import.meta as any)?.env?.VITE_API_URL ||
-  'http://localhost/TechMart/Backend/api/customer';
+const CUSTOMER_ORDERS_API_BASE = 'http://localhost/TechMart/Backend/api/customer';
+const CANCEL_ORDER_API_URL = 'http://localhost/TechMart/Backend/api/cancel_order.php';
 
-type PaymentState = 'paid' | 'pending' | 'failed';
+type PaymentState = 'paid' | 'pending' | 'failed' | 'refunded';
 
 interface DisplayOrder extends Omit<Order, 'paymentStatus' | 'paymentMethod'> {
   paymentStatus?: PaymentState | string;
@@ -75,7 +75,7 @@ const normalizeOrderStatus = (rawOrder: any, fallbackStatus?: OrderStatus): Orde
     }
     if (
       val.includes('confirm') ||
-      val.includes('approved') ||
+      val.includes('approv') ||
       val.includes('accept') ||
       val.includes('duyệt') ||
       val.includes('xác nhận')
@@ -87,6 +87,34 @@ const normalizeOrderStatus = (rawOrder: any, fallbackStatus?: OrderStatus): Orde
   }
 
   return fallbackStatus || 'pending';
+};
+
+const canCancelOrder = (order: DisplayOrder): boolean => {
+  const status = String(order.orderStatus || '').toLowerCase().trim();
+  const nonCancellable = [
+    'cancelled',
+    'canceled',
+    'shipping',
+    'delivered',
+    'completed',
+    'returned'
+  ];
+  return !nonCancellable.includes(status);
+};
+
+const getAuthHeaders = (): Record<string, string> => {
+  const token =
+    localStorage.getItem('token') ||
+    localStorage.getItem('accessToken') ||
+    localStorage.getItem('auth_token') ||
+    '';
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json'
+  };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  return headers;
 };
 
 const getCurrentUserKey = (): string => {
@@ -206,7 +234,15 @@ const markLocalOrderCancelledByCode = (targetCode: string, responseCode: string)
 };
 
 const sortNewestFirst = (list: DisplayOrder[]): DisplayOrder[] => {
-  return [...list].sort((a, b) => {
+  const seen = new Set<string>();
+  const deduped = list.filter((item, index) => {
+    const uniqueKey = `${Number(item.id || 0)}__${String(item.orderCode || index)}`;
+    if (seen.has(uniqueKey)) return false;
+    seen.add(uniqueKey);
+    return true;
+  });
+
+  return deduped.sort((a, b) => {
     const idDiff = Number(b.id || 0) - Number(a.id || 0);
     if (idDiff !== 0) return idDiff;
     const timeA = new Date(a.createdAt || 0).getTime();
@@ -226,7 +262,9 @@ const mapLocalOrderToOrder = (o: any, idx: number, cancelledCodes: Set<string>):
 
   const rawPayment = String(o.paymentStatus || o.payment_status || '').toLowerCase();
   const paymentStatus: PaymentState =
-    rawPayment === 'paid' || rawPayment === 'đã thanh toán'
+    rawPayment === 'refunded' || rawPayment === 'đã hoàn tiền'
+      ? 'refunded'
+      : rawPayment === 'paid' || rawPayment === 'đã thanh toán'
       ? 'paid'
       : rawPayment === 'failed' || mappedStatus === 'cancelled'
       ? 'failed'
@@ -277,12 +315,21 @@ export const CustomerOrdersPage: React.FC = () => {
   const [orders, setOrders] = useState<DisplayOrder[]>([]);
   const [selectedFilter, setSelectedFilter] = useState<string>('ALL');
   const [loading, setLoading] = useState<boolean>(true);
+  const [cancellingId, setCancellingId] = useState<number | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [bulkDeleting, setBulkDeleting] = useState<boolean>(false);
   const { showToast } = useToast();
 
-  const fetchOrders = async (extraCancelledCode?: string | null): Promise<DisplayOrder[]> => {
+  const applyOrdersList = useCallback((list: DisplayOrder[]) => {
+    const sorted = sortNewestFirst(list);
+    setOrders(sorted);
+    const validIds = new Set(sorted.map((item) => Number(item.id)));
+    setSelectedIds((prev) => prev.filter((id) => validIds.has(Number(id))));
+    return sorted;
+  }, []);
+
+  const fetchOrders = useCallback(async (extraCancelledCode?: string | null): Promise<DisplayOrder[]> => {
     setLoading(true);
     const cancelledCodes = getSavedCancelledCodes();
     if (extraCancelledCode) {
@@ -296,6 +343,14 @@ export const CustomerOrdersPage: React.FC = () => {
           const code = String(apiOrder.orderCode);
           const apiPayment = String(apiOrder.paymentStatus || apiOrder.payment_status || '').toLowerCase();
           const apiStatus = normalizeOrderStatus(apiOrder, 'pending');
+
+          if (apiPayment === 'refunded' || apiPayment === 'đã hoàn tiền') {
+            return {
+              ...apiOrder,
+              orderStatus: apiStatus === 'cancelled' ? 'cancelled' : apiStatus,
+              paymentStatus: 'refunded'
+            };
+          }
 
           if (apiPayment === 'paid' || apiPayment === 'đã thanh toán') {
             removeCancelledCode(code);
@@ -329,8 +384,7 @@ export const CustomerOrdersPage: React.FC = () => {
           };
         });
 
-        const sortedApi = sortNewestFirst(normalizedApiOrders);
-        setOrders(sortedApi);
+        const sortedApi = applyOrdersList(normalizedApiOrders);
         setLoading(false);
         return sortedApi;
       }
@@ -363,11 +417,10 @@ export const CustomerOrdersPage: React.FC = () => {
       console.error('Lỗi đọc đơn hàng local:', err);
     }
 
-    const sortedLocal = sortNewestFirst(localOrders);
-    setOrders(sortedLocal);
+    const sortedLocal = applyOrdersList(localOrders);
     setLoading(false);
     return sortedLocal;
-  };
+  }, [applyOrdersList]);
 
   useEffect(() => {
     let active = true;
@@ -393,9 +446,10 @@ export const CustomerOrdersPage: React.FC = () => {
       if (!active) return;
 
       if (confirmedCancelledCode && Array.isArray(currentList) && currentList.length > 0) {
-        setOrders(prev =>
-          prev.map(o =>
-            String(o.orderCode) === String(confirmedCancelledCode) && String(o.paymentStatus).toLowerCase() !== 'paid'
+        setOrders((prev) =>
+          prev.map((o) =>
+            String(o.orderCode) === String(confirmedCancelledCode) &&
+            String(o.paymentStatus).toLowerCase() !== 'paid'
               ? { ...o, orderStatus: 'cancelled' as OrderStatus, paymentStatus: 'failed' }
               : o
           )
@@ -407,58 +461,101 @@ export const CustomerOrdersPage: React.FC = () => {
     return () => {
       active = false;
     };
-  }, []);
+  }, [fetchOrders]);
 
-  const handleCancelOrder = async (orderId: number) => {
+  const handleCancelOrder = async (order: DisplayOrder) => {
+    const orderNumId = Number(order.id);
+    if (cancellingId === orderNumId) return;
+
+    const isPaid = String(order.paymentStatus || '').toLowerCase() === 'paid';
+    const confirmText = isPaid
+      ? `Hủy đơn hàng ${order.orderCode} và thực hiện hoàn tiền về tài khoản thanh toán?`
+      : `Bạn có chắc muốn hủy đơn hàng ${order.orderCode}?`;
+
+    if (!window.confirm(confirmText)) {
+      return;
+    }
+
+    setCancellingId(orderNumId);
     try {
-      await customerOrderApi.cancelOrder(orderId);
-      showToast('Đã hủy đơn hàng thành công!', 'info');
+      const res = await fetch(CANCEL_ORDER_API_URL, {
+        method: 'POST',
+        credentials: 'include',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          orderId: order.id,
+          orderCode: order.orderCode,
+          reason: 'Khách hàng hủy đơn hàng'
+        })
+      });
+      notifyUnauthorizedResponse(res);
+
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        throw new Error(data?.message || 'Không thể hủy đơn hàng.');
+      }
+
+      const nextPayStatus = String(
+        data?.paymentStatus || (isPaid ? 'refunded' : order.paymentStatus || 'pending')
+      );
+      setOrders((prev) =>
+        prev.map((o) =>
+          Number(o.id) === orderNumId || String(o.orderCode) === String(order.orderCode)
+            ? {
+                ...o,
+                orderStatus: 'cancelled' as OrderStatus,
+                paymentStatus: nextPayStatus
+              }
+            : o
+        )
+      );
+
+      showToast(data?.message || 'Đã hủy đơn hàng và xử lý hoàn tiền!', 'info');
       await fetchOrders();
     } catch (err) {
-      const keys = getStorageKeysForCurrentUser();
-      keys.forEach((storageKey) => {
-        try {
-          const list = JSON.parse(localStorage.getItem(storageKey) || '[]');
-          const updated = list.map((o: any, idx: number) =>
-            (Number(o.id) || idx + 10000) === orderId
-              ? { ...o, status: 'Đã hủy', orderStatus: 'cancelled' }
-              : o
-          );
-          localStorage.setItem(storageKey, JSON.stringify(updated));
-        } catch {
-          // Bỏ qua nếu lỗi ghi local
-        }
-      });
-      await fetchOrders();
-      showToast(err instanceof Error ? err.message : 'Đã cập nhật trạng thái hủy đơn.', 'info');
+      showToast(err instanceof Error ? err.message : 'Lỗi khi hủy đơn hàng.', 'error');
+    } finally {
+      setCancellingId(null);
     }
   };
 
   const deleteSingleOrderRequest = async (order: DisplayOrder) => {
     const orderId = Number(order.id);
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json'
-    };
-
     const res = await fetch(
       `${CUSTOMER_ORDERS_API_BASE}/orders.php?action=delete&id=${encodeURIComponent(String(orderId))}`,
       {
         method: 'POST',
         credentials: 'include',
-        headers,
-        body: JSON.stringify({ id: orderId, orderCode: order.orderCode })
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          id: orderId,
+          orderId,
+          orderCode: order.orderCode
+        })
       }
     );
     notifyUnauthorizedResponse(res);
 
-    if (res.ok) {
-      const json = await res.json().catch(() => null);
-      if (json && json.status && json.status !== 'success') {
-        throw new Error(json.message || 'Không thể xóa đơn hàng.');
+    const payload = await res.json().catch(() => null);
+
+    if (!res.ok) {
+      if (res.status === 404) {
+        removeLocalOrderByTarget(orderId, order.orderCode);
+        removeCancelledCode(String(order.orderCode));
+        return;
       }
-    } else if (res.status !== 404) {
-      const errJson = await res.json().catch(() => null);
-      throw new Error(errJson?.message || `Xóa đơn hàng thất bại (HTTP ${res.status})`);
+      throw new Error(
+        payload?.message || payload?.error || `Không thể xóa đơn trên hệ thống (HTTP ${res.status})`
+      );
+    }
+
+    if (
+      payload &&
+      (payload.success === false ||
+        (typeof payload.status === 'string' &&
+          !['success', 'ok'].includes(payload.status.toLowerCase())))
+    ) {
+      throw new Error(payload.message || 'Backend từ chối xóa đơn hàng.');
     }
 
     removeLocalOrderByTarget(orderId, order.orderCode);
@@ -475,8 +572,10 @@ export const CustomerOrdersPage: React.FC = () => {
     setDeletingId(orderId);
     try {
       await deleteSingleOrderRequest(order);
-      setOrders(prev => prev.filter(item => Number(item.id) !== orderId && item.orderCode !== order.orderCode));
-      setSelectedIds(prev => prev.filter(id => id !== orderId));
+      setOrders((prev) =>
+        prev.filter((item) => Number(item.id) !== orderId && item.orderCode !== order.orderCode)
+      );
+      setSelectedIds((prev) => prev.filter((id) => id !== orderId));
       showToast(`Đã xóa đơn hàng ${order.orderCode}.`, 'info');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Lỗi khi xóa đơn hàng.', 'error');
@@ -486,31 +585,31 @@ export const CustomerOrdersPage: React.FC = () => {
   };
 
   const handleToggleSelect = (orderId: number) => {
-    setSelectedIds(prev =>
-      prev.includes(orderId) ? prev.filter(id => id !== orderId) : [...prev, orderId]
+    setSelectedIds((prev) =>
+      prev.includes(orderId) ? prev.filter((id) => id !== orderId) : [...prev, orderId]
     );
   };
 
-  const filteredOrders = orders.filter(o => {
+  const filteredOrders = orders.filter((o) => {
     if (selectedFilter === 'ALL') return true;
     return o.orderStatus === selectedFilter;
   });
 
   const allFilteredSelected =
     filteredOrders.length > 0 &&
-    filteredOrders.every(o => selectedIds.includes(Number(o.id)));
+    filteredOrders.every((o) => selectedIds.includes(Number(o.id)));
 
   const handleToggleSelectAllFiltered = () => {
-    const filteredIds = filteredOrders.map(o => Number(o.id));
+    const filteredIds = filteredOrders.map((o) => Number(o.id));
     if (allFilteredSelected) {
-      setSelectedIds(prev => prev.filter(id => !filteredIds.includes(id)));
+      setSelectedIds((prev) => prev.filter((id) => !filteredIds.includes(id)));
     } else {
-      setSelectedIds(prev => Array.from(new Set([...prev, ...filteredIds])));
+      setSelectedIds((prev) => Array.from(new Set([...prev, ...filteredIds])));
     }
   };
 
   const handleBulkDelete = async () => {
-    const targets = orders.filter(o => selectedIds.includes(Number(o.id)));
+    const targets = orders.filter((o) => selectedIds.includes(Number(o.id)));
     if (targets.length === 0 || bulkDeleting) return;
 
     const confirmed = window.confirm(
@@ -532,8 +631,8 @@ export const CustomerOrdersPage: React.FC = () => {
     }
 
     if (deletedIds.length > 0) {
-      setOrders(prev => prev.filter(item => !deletedIds.includes(Number(item.id))));
-      setSelectedIds(prev => prev.filter(id => !deletedIds.includes(id)));
+      setOrders((prev) => prev.filter((item) => !deletedIds.includes(Number(item.id))));
+      setSelectedIds((prev) => prev.filter((id) => !deletedIds.includes(id)));
     }
 
     setBulkDeleting(false);
@@ -550,6 +649,13 @@ export const CustomerOrdersPage: React.FC = () => {
 
   const getPaymentBadge = (paymentStatus?: string) => {
     const normalized = String(paymentStatus || 'pending').toLowerCase();
+    if (normalized === 'refunded' || normalized === 'đã hoàn tiền') {
+      return (
+        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-purple-100 text-purple-800 border border-purple-200">
+          <RotateCcw className="w-3 h-3" /> Đã hoàn tiền
+        </span>
+      );
+    }
     if (normalized === 'paid' || normalized === 'đã thanh toán') {
       return (
         <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
@@ -611,14 +717,19 @@ export const CustomerOrdersPage: React.FC = () => {
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
-          <Link to="/" className="p-2 rounded-xl border border-slate-200 hover:bg-slate-100 transition-colors">
+          <Link
+            to="/"
+            className="p-2 rounded-xl border border-slate-200 hover:bg-slate-100 transition-colors"
+          >
             <ArrowLeft className="w-4 h-4 text-slate-600" />
           </Link>
           <div>
             <h1 className="text-2xl font-black text-slate-900 flex items-center gap-2">
               <Package className="w-6 h-6 text-blue-600" /> Đơn Hàng Của Tôi
             </h1>
-            <p className="text-xs text-slate-500">Theo dõi tiến trình vận chuyển và lịch sử mua sắm thiết bị</p>
+            <p className="text-xs text-slate-500">
+              Theo dõi tiến trình vận chuyển và lịch sử mua sắm thiết bị
+            </p>
           </div>
         </div>
 
@@ -646,9 +757,7 @@ export const CustomerOrdersPage: React.FC = () => {
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 <span>
-                  {bulkDeleting
-                    ? 'Đang xóa...'
-                    : `Xóa đã chọn (${selectedIds.length})`}
+                  {bulkDeleting ? 'Đang xóa...' : `Xóa đã chọn (${selectedIds.length})`}
                 </span>
               </button>
             )}
@@ -664,7 +773,7 @@ export const CustomerOrdersPage: React.FC = () => {
           { key: 'shipping', label: 'Đang vận chuyển' },
           { key: 'delivered', label: 'Hoàn tất' },
           { key: 'cancelled', label: 'Đã hủy' }
-        ].map(tab => (
+        ].map((tab) => (
           <button
             key={tab.key}
             onClick={() => setSelectedFilter(tab.key)}
@@ -698,13 +807,15 @@ export const CustomerOrdersPage: React.FC = () => {
         </div>
       ) : (
         <div className="space-y-4">
-          {filteredOrders.map(order => {
+          {filteredOrders.map((order, rowIdx) => {
             const orderNumId = Number(order.id);
             const isChecked = selectedIds.includes(orderNumId);
+            const showCancel = canCancelOrder(order);
+            const isCancelling = cancellingId === orderNumId;
 
             return (
               <div
-                key={order.id}
+                key={`${order.id}-${order.orderCode}-${rowIdx}`}
                 className={`bg-white rounded-3xl border p-6 space-y-4 shadow-xs transition-colors ${
                   isChecked ? 'border-red-300 bg-red-50/10' : 'border-slate-200/90'
                 }`}
@@ -744,13 +855,18 @@ export const CustomerOrdersPage: React.FC = () => {
                           />
                         )}
                         <div>
-                          <div className="font-bold text-slate-900 line-clamp-1">{item.productNameSnapshot}</div>
+                          <div className="font-bold text-slate-900 line-clamp-1">
+                            {item.productNameSnapshot}
+                          </div>
                           <div className="text-[11px] text-slate-400">
-                            {Object.values(item.variantAttributesSnapshot || {}).join(' • ')} x {item.quantity}
+                            {Object.values(item.variantAttributesSnapshot || {}).join(' • ')} x{' '}
+                            {item.quantity}
                           </div>
                         </div>
                       </div>
-                      <div className="font-bold text-slate-800">{formatCurrencyVN(item.totalPrice)}</div>
+                      <div className="font-bold text-slate-800">
+                        {formatCurrencyVN(item.totalPrice)}
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -758,26 +874,36 @@ export const CustomerOrdersPage: React.FC = () => {
                 {/* Delivery Address & Price Summary */}
                 <div className="pt-3 border-t border-slate-100 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-xs">
                   <div className="text-slate-500 text-[11px] max-w-md">
-                    Giao đến: <strong className="text-slate-700">{order.shippingAddressSnapshot?.recipientName}</strong> - {order.shippingAddressSnapshot?.addressLine}, {order.shippingAddressSnapshot?.city}
+                    Giao đến:{' '}
+                    <strong className="text-slate-700">
+                      {order.shippingAddressSnapshot?.recipientName}
+                    </strong>{' '}
+                    - {order.shippingAddressSnapshot?.addressLine},{' '}
+                    {order.shippingAddressSnapshot?.city}
                   </div>
 
                   <div className="flex items-center gap-2.5 w-full sm:w-auto justify-between sm:justify-end">
                     <div className="mr-1">
                       <span className="text-slate-400 text-[11px]">Tổng đơn: </span>
-                      <span className="text-sm font-black text-blue-600">{formatCurrencyVN(order.finalAmount)}</span>
+                      <span className="text-sm font-black text-blue-600">
+                        {formatCurrencyVN(order.finalAmount)}
+                      </span>
                     </div>
 
-                    {order.orderStatus === 'pending' && (
+                    {showCancel && (
                       <button
-                        onClick={() => handleCancelOrder(orderNumId)}
-                        className="px-3 py-1.5 rounded-lg border border-amber-200 text-amber-700 hover:bg-amber-50 text-[11px] font-bold cursor-pointer"
+                        type="button"
+                        disabled={isCancelling || deletingId === orderNumId || bulkDeleting}
+                        onClick={() => handleCancelOrder(order)}
+                        className="px-3 py-1.5 rounded-lg border border-amber-200 text-amber-700 hover:bg-amber-50 disabled:opacity-50 text-[11px] font-bold cursor-pointer"
                       >
-                        Hủy đơn
+                        {isCancelling ? 'Đang hủy...' : 'Hủy đơn'}
                       </button>
                     )}
 
                     <button
-                      disabled={deletingId === orderNumId || bulkDeleting}
+                      type="button"
+                      disabled={deletingId === orderNumId || bulkDeleting || isCancelling}
                       onClick={() => handleDeleteOrder(order)}
                       className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 disabled:opacity-50 text-[11px] font-bold cursor-pointer"
                     >

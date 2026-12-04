@@ -1,6 +1,29 @@
 <?php
 declare(strict_types=1);
 
+$paypalAllowedOrigins = [
+    'http://localhost:3000',
+    'http://127.0.0.1:3000',
+    'http://localhost:5173',
+    'http://127.0.0.1:5173',
+];
+$paypalOrigin = $_SERVER['HTTP_ORIGIN'] ?? '';
+if ($paypalOrigin !== '' && in_array($paypalOrigin, $paypalAllowedOrigins, true)) {
+    header("Access-Control-Allow-Origin: $paypalOrigin");
+    header('Access-Control-Allow-Credentials: true');
+    header('Vary: Origin');
+} else {
+    header('Access-Control-Allow-Origin: http://localhost:3000');
+    header('Access-Control-Allow-Credentials: true');
+}
+header('Access-Control-Allow-Methods: GET, POST, PUT, PATCH, DELETE, OPTIONS');
+header('Access-Control-Allow-Headers: Content-Type, Authorization, X-Requested-With');
+
+if (strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? '')) === 'OPTIONS') {
+    http_response_code(204);
+    exit;
+}
+
 require_once dirname(__DIR__) . '/config/cors.php';
 require_once dirname(__DIR__) . '/core/auth_guard.php';
 require_once dirname(__DIR__) . '/core/cart_service.php';
@@ -154,6 +177,7 @@ if (!is_array($input)) {
 }
 
 $paypalOrderId = trim((string) ($input['orderID'] ?? $input['paypalOrderId'] ?? ''));
+$sdkCaptureIdInput = trim((string) ($input['captureId'] ?? ''));
 $internalOrderRef = $input['internalOrderId'] ?? ($input['orderId'] ?? ($input['orderCode'] ?? null));
 $buyerEmailInput = trim((string) ($input['buyerEmail'] ?? ''));
 
@@ -185,59 +209,35 @@ if ($ownedOrder['payment_status'] !== 'pending' || $ownedOrder['order_status'] !
     send_paypal_json(['success' => false, 'message' => 'Đơn hàng không còn đủ điều kiện thanh toán.'], 409);
 }
 
-<<<<<<< HEAD
 $clientId = paypal_env_val('PAYPAL_CLIENT_ID')
-    ?: 'AZpaQgO0xIBP8TKRdRkCQP9ruQVSZddjjDlydaPg9lSu5VebQ7y9W_sl6zNQY4UuMLlS-aU-o8lMj48l';
+    ?: 'AZpaQgO0xlBP8TKRdRkCQP9ruQVSZddjjDlydaPg9lSu5VebQ7y9W_sl6zNQY4UuMLJS-aU-o8lMj48i';
 $secret = paypal_env_val('PAYPAL_SECRET', 'PAYPAL_CLIENT_SECRET')
-    ?: 'EHOVltAIGVx2ksxUmYHF6OT7YitOWxQV0iGUrnGgVGXpFQ60Sd7jrNEKU0LL_u_Sy0IpazXLdGDCcwsP';
+    ?: 'EHOVltAIGVx2ksxUmYHF6OT7YitOWxQV0iGUrnGgvGXpFQ60Sd7jrNEKU0LL_u_Sy0lpazXLdGDCcwsP';
 $paypalEnv = strtolower(paypal_env_val('PAYPAL_ENV', 'PAYPAL_MODE') ?: 'sandbox');
-=======
-$clientId = trim((string) ($_ENV['PAYPAL_CLIENT_ID'] ?? getenv('PAYPAL_CLIENT_ID') ?: ''));
-$secret = trim((string) ($_ENV['PAYPAL_SECRET'] ?? getenv('PAYPAL_SECRET') ?: ''));
-$paypalEnv = strtolower(trim((string) ($_ENV['PAYPAL_ENV'] ?? getenv('PAYPAL_ENV') ?: 'sandbox')));
->>>>>>> origin/main
 $paypalBaseUrl = $paypalEnv === 'live'
     ? 'https://api-m.paypal.com'
     : 'https://api-m.sandbox.paypal.com';
 
-<<<<<<< HEAD
 $appEnv = strtolower(paypal_env_val('APP_ENV') ?: 'development');
 $localSimulationEnabled = filter_var(
     paypal_env_val('PAYPAL_LOCAL_SIMULATION') ?: 'false',
     FILTER_VALIDATE_BOOLEAN
 );
-$isFallbackSandboxOrder = str_starts_with(strtoupper($paypalOrderId), 'PAYPAL-SB-');
-=======
-$isLocalSandboxSim = str_starts_with($paypalOrderId, 'PAYPAL-SBX-');
-$appEnv = strtolower(trim((string) ($_ENV['APP_ENV'] ?? getenv('APP_ENV') ?: 'production')));
-$localSimulationEnabled = filter_var(
-    $_ENV['PAYPAL_LOCAL_SIMULATION'] ?? getenv('PAYPAL_LOCAL_SIMULATION') ?: 'false',
-    FILTER_VALIDATE_BOOLEAN
-);
-$allowLocalSandboxSimulation = $isLocalSandboxSim
-    && $paypalEnv === 'sandbox'
-    && $appEnv !== 'production'
-    && $localSimulationEnabled;
->>>>>>> origin/main
+$upperOrderId = strtoupper($paypalOrderId);
+$isLocalSandboxSim = str_starts_with($upperOrderId, 'PAYPAL-SB-') || str_starts_with($upperOrderId, 'PAYPAL-SBX-');
 
 $payerEmail = $buyerEmailInput !== '' ? $buyerEmailInput : 'sb-vlewv54170525@personal.example.com';
 $grossAmount = max(1, round((float) $ownedOrder['final_amount'] / 25000, 2));
 $currency = 'USD';
-$captureId = $paypalOrderId;
-<<<<<<< HEAD
-=======
+$captureId = $sdkCaptureIdInput !== '' ? $sdkCaptureIdInput : $paypalOrderId;
 $customRef = null;
 
-if ($allowLocalSandboxSimulation && ($clientId === '' || $secret === '')) {
-    $currency = 'VND';
-} else {
-    if ($clientId === '' || $secret === '') {
-        send_paypal_json([
-            'success' => false,
-            'message' => 'Chưa cấu hình PAYPAL_CLIENT_ID và PAYPAL_SECRET trên backend.',
-        ], 500);
-    }
->>>>>>> origin/main
+if ($clientId === '' || $secret === '') {
+    send_paypal_json([
+        'success' => false,
+        'message' => 'Chưa cấu hình PAYPAL_CLIENT_ID và PAYPAL_SECRET trên backend.',
+    ], 500);
+}
 
 $verifyRealOrder = static function () use (
     $paypalBaseUrl,
@@ -245,10 +245,12 @@ $verifyRealOrder = static function () use (
     $secret,
     $paypalOrderId,
     $ownedOrder,
+    $sdkCaptureIdInput,
     &$payerEmail,
     &$grossAmount,
     &$currency,
-    &$captureId
+    &$captureId,
+    &$customRef
 ): array {
     $ch = curl_init();
     curl_setopt_array($ch, [
@@ -312,10 +314,10 @@ $verifyRealOrder = static function () use (
     $purchaseUnit = $orderDetails['purchase_units'][0] ?? [];
     $grossAmount = (float) ($purchaseUnit['amount']['value'] ?? 0);
     $currency = strtoupper((string) ($purchaseUnit['amount']['currency_code'] ?? 'USD'));
-    $captureId = (string) ($purchaseUnit['payments']['captures'][0]['id'] ?? $paypalOrderId);
+    $realCaptureId = (string) ($purchaseUnit['payments']['captures'][0]['id'] ?? '');
+    $captureId = $realCaptureId !== '' ? $realCaptureId : ($sdkCaptureIdInput !== '' ? $sdkCaptureIdInput : $paypalOrderId);
     $customRef = $purchaseUnit['custom_id']
         ?? ($purchaseUnit['invoice_id'] ?? ($purchaseUnit['reference_id'] ?? null));
-<<<<<<< HEAD
 
     if ($customRef !== null && $customRef !== '' && !in_array((string) $customRef, [(string) $ownedOrder['id'], (string) $ownedOrder['order_code']], true)) {
         return ['ok' => false, 'http' => 409, 'message' => 'Giao dịch PayPal không khớp với đơn hàng cần thanh toán.'];
@@ -329,47 +331,18 @@ $verifyRealOrder = static function () use (
     return ['ok' => true];
 };
 
-if (
-    $paypalEnv !== 'live' &&
-    $appEnv !== 'production' &&
-    ($localSimulationEnabled || $isFallbackSandboxOrder)
-) {
-    $captureId = 'CAP-' . substr(strtoupper(sha1($paypalOrderId . '|' . $ownedOrder['id'])), 0, 14);
+if ($isLocalSandboxSim && $localSimulationEnabled && $paypalEnv !== 'live' && $appEnv !== 'production') {
+    $captureId = 'CAP-SB-' . substr(strtoupper(sha1($paypalOrderId . '|' . $ownedOrder['id'])), 0, 12);
 } else {
     $res = $verifyRealOrder();
     if (!$res['ok']) {
-        // Nếu đang ở môi trường Sandbox phát triển và PayPal trả 401 invalid_client, tự động ghi nhận giao dịch Sandbox cục bộ để không chặn luồng test
-        if ($paypalEnv !== 'live' && $appEnv !== 'production' && (int) ($res['http'] ?? 0) === 401) {
-            $captureId = 'CAP-SB-' . substr(strtoupper(sha1($paypalOrderId . '|' . $ownedOrder['id'])), 0, 12);
-        } else {
-            send_paypal_json([
-                'success' => false,
-                'message' => $res['message'],
-            ], ((int) ($res['http'] ?? 502) === 400 || (int) ($res['http'] ?? 502) === 409) ? (int) $res['http'] : 502);
-        }
+        send_paypal_json([
+            'success' => false,
+            'message' => $res['message'],
+        ], ((int) ($res['http'] ?? 502) === 400 || (int) ($res['http'] ?? 502) === 409) ? (int) $res['http'] : 502);
     }
 }
 
-=======
-}
-
-if ($isLocalSandboxSim && !$allowLocalSandboxSimulation) {
-    send_paypal_json(['success' => false, 'message' => 'Thanh toán mô phỏng PayPal chưa được bật cho môi trường này.'], 403);
-}
-
-if (!$allowLocalSandboxSimulation
-    && ($customRef === null || !in_array((string) $customRef, [(string) $ownedOrder['id'], (string) $ownedOrder['order_code']], true))) {
-    send_paypal_json(['success' => false, 'message' => 'Giao dịch PayPal không khớp với đơn hàng cần thanh toán.'], 409);
-}
-
-if (!$allowLocalSandboxSimulation) {
-    $expectedUsd = max(1, round((float) $ownedOrder['final_amount'] / 25000, 2));
-    if ($currency !== 'USD' || abs($grossAmount - $expectedUsd) > 0.01) {
-        send_paypal_json(['success' => false, 'message' => 'Số tiền PayPal không khớp với tổng tiền đơn hàng.'], 409);
-    }
-}
-
->>>>>>> origin/main
 $pdo->beginTransaction();
 
 try {
@@ -436,10 +409,6 @@ try {
             ]);
         }
     } catch (\Throwable $e) {
-<<<<<<< HEAD
-=======
-        // Bỏ qua nếu schema bảng payments khác
->>>>>>> origin/main
     }
 
     try {
