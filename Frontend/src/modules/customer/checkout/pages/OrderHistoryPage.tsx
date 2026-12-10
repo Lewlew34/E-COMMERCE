@@ -1,6 +1,14 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Package, Clock, ShoppingBag, CheckCircle2, XCircle, Loader2 } from 'lucide-react';
+import {
+  Package,
+  Clock,
+  ShoppingBag,
+  CheckCircle2,
+  XCircle,
+  Loader2,
+  RotateCcw,
+} from 'lucide-react';
 import { API_BASE_URL, notifyUnauthorizedResponse } from '../../../../api';
 
 interface OrderItem {
@@ -44,6 +52,8 @@ interface Order {
   };
 }
 
+const CANCEL_ORDER_URL = 'http://localhost/TechMart/Backend/api/cancel_order.php';
+
 const resolveUserId = (): number | null => {
   try {
     const raw =
@@ -68,9 +78,26 @@ const resolveToken = (): string | null => {
   );
 };
 
+const canCancelOrder = (order: Order): boolean => {
+  const rawStatus = (order.orderStatus || order.status || 'pending').toLowerCase().trim();
+  const blockedStatuses = [
+    'cancelled',
+    'canceled',
+    'đã hủy',
+    'shipping',
+    'đang vận chuyển',
+    'delivered',
+    'đã giao',
+    'completed',
+    'hoàn tất',
+    'returned',
+  ];
+  return !blockedStatuses.includes(rawStatus);
+};
+
 const renderOrderStatusBadge = (order: Order) => {
   const rawStatus = (order.orderStatus || order.status || 'pending').toLowerCase();
-  if (rawStatus === 'cancelled' || rawStatus === 'đã hủy') {
+  if (rawStatus === 'cancelled' || rawStatus === 'canceled' || rawStatus === 'đã hủy') {
     return (
       <span className="px-3 py-1 bg-red-50 text-red-700 font-bold rounded-full flex items-center gap-1 border border-red-200">
         <XCircle className="w-3.5 h-3.5" />
@@ -86,7 +113,7 @@ const renderOrderStatusBadge = (order: Order) => {
       </span>
     );
   }
-  if (rawStatus === 'completed' || rawStatus === 'hoàn tất') {
+  if (rawStatus === 'completed' || rawStatus === 'delivered' || rawStatus === 'hoàn tất') {
     return (
       <span className="px-3 py-1 bg-emerald-50 text-emerald-700 font-bold rounded-full flex items-center gap-1 border border-emerald-200">
         <CheckCircle2 className="w-3.5 h-3.5" />
@@ -104,6 +131,14 @@ const renderOrderStatusBadge = (order: Order) => {
 
 const renderPaymentStatusBadge = (paymentStatus?: string) => {
   const normalized = (paymentStatus || 'pending').toLowerCase();
+  if (normalized === 'refunded') {
+    return (
+      <span className="px-3 py-1 bg-purple-50 text-purple-700 font-bold rounded-full flex items-center gap-1 border border-purple-200">
+        <RotateCcw className="w-3.5 h-3.5" />
+        <span>Đã hoàn tiền</span>
+      </span>
+    );
+  }
   if (normalized === 'paid') {
     return (
       <span className="px-3 py-1 bg-emerald-50 text-emerald-700 font-bold rounded-full flex items-center gap-1 border border-emerald-200">
@@ -131,67 +166,117 @@ const renderPaymentStatusBadge = (paymentStatus?: string) => {
 export const OrderHistoryPage: React.FC = () => {
   const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
+  const [cancellingKey, setCancellingKey] = useState<string | null>(null);
+
+  const loadOrders = useCallback(async (isInitial = false) => {
+    if (isInitial) setLoading(true);
+    try {
+      const userId = resolveUserId();
+      const token = resolveToken();
+      const query = userId ? `&userId=${userId}` : '';
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+      };
+      if (token) {
+        headers.Authorization = `Bearer ${token}`;
+      }
+
+      const res = await fetch(`${API_BASE_URL}/customer/orders.php?action=list${query}`, {
+        credentials: 'include',
+        headers,
+      });
+      notifyUnauthorizedResponse(res);
+      const json = await res.json();
+      const apiList = Array.isArray(json?.data) ? json.data : Array.isArray(json) ? json : [];
+
+      if (apiList.length > 0) {
+        const sorted = [...apiList].sort((a: Order, b: Order) => Number(b.id) - Number(a.id));
+        setOrders(sorted);
+        setLoading(false);
+        return;
+      }
+      if (Array.isArray(json?.data) && json.data.length === 0) {
+        setOrders([]);
+        setLoading(false);
+        return;
+      }
+    } catch (err) {
+      console.error('Lỗi tải danh sách đơn hàng từ API:', err);
+    }
+
+    try {
+      const currentUserStr =
+        localStorage.getItem('currentUser') ||
+        localStorage.getItem('user') ||
+        localStorage.getItem('auth_user') ||
+        'default_user';
+      const savedOrders = localStorage.getItem(`orders_${currentUserStr}`);
+      if (savedOrders) {
+        const parsed = JSON.parse(savedOrders);
+        if (Array.isArray(parsed)) {
+          setOrders([...parsed].reverse());
+        }
+      }
+    } catch (e) {
+      console.error('Lỗi đọc lịch sử đơn hàng localStorage:', e);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    let active = true;
+    loadOrders(true);
+  }, [loadOrders]);
 
-    const loadOrders = async () => {
-      setLoading(true);
-      try {
-        const userId = resolveUserId();
-        const token = resolveToken();
-        const query = userId ? `&userId=${userId}` : '';
-        const headers: Record<string, string> = {
-          'Content-Type': 'application/json',
-        };
-        if (token) {
-          headers.Authorization = `Bearer ${token}`;
-        }
+  const handleCancelOrder = async (order: Order, rowKey: string) => {
+    const displayCode = order.orderCode || order.id;
+    const isPaid = (order.paymentStatus || '').toLowerCase() === 'paid';
+    const confirmMsg = isPaid
+      ? `Đơn hàng #${displayCode} đã thanh toán. Bạn có chắc muốn hủy đơn và yêu cầu hoàn tiền không?`
+      : `Bạn có chắc muốn hủy đơn hàng #${displayCode} không?`;
 
-        const res = await fetch(`${API_BASE_URL}/customer/orders.php?action=list${query}`, {
-          credentials: 'include',
-          headers,
-        });
-        notifyUnauthorizedResponse(res);
-        const json = await res.json();
-        const apiList = Array.isArray(json?.data) ? json.data : Array.isArray(json) ? json : [];
+    if (!window.confirm(confirmMsg)) {
+      return;
+    }
 
-        if (active && apiList.length > 0) {
-          const sorted = [...apiList].sort((a: Order, b: Order) => Number(b.id) - Number(a.id));
-          setOrders(sorted);
-          setLoading(false);
-          return;
-        }
-      } catch (err) {
-        console.error('Lỗi tải danh sách đơn hàng từ API:', err);
+    setCancellingKey(rowKey);
+    try {
+      const token = resolveToken();
+      const userId = resolveUserId();
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+      };
+      if (token) {
+        headers.Authorization = `Bearer ${token}`;
       }
 
-      // Fallback đọc localStorage nếu API chưa có dữ liệu
-      try {
-        const currentUserStr =
-          localStorage.getItem('currentUser') ||
-          localStorage.getItem('user') ||
-          localStorage.getItem('auth_user') ||
-          'default_user';
-        const savedOrders = localStorage.getItem(`orders_${currentUserStr}`);
-        if (active && savedOrders) {
-          const parsed = JSON.parse(savedOrders);
-          if (Array.isArray(parsed)) {
-            setOrders([...parsed].reverse());
-          }
-        }
-      } catch (e) {
-        console.error('Lỗi đọc lịch sử đơn hàng localStorage:', e);
-      } finally {
-        if (active) setLoading(false);
-      }
-    };
+      const res = await fetch(CANCEL_ORDER_URL, {
+        method: 'POST',
+        credentials: 'include',
+        headers,
+        body: JSON.stringify({
+          orderId: order.id,
+          orderCode: order.orderCode,
+          userId,
+          reason: 'Khách hàng hủy đơn hàng từ lịch sử đơn hàng',
+        }),
+      });
 
-    loadOrders();
-    return () => {
-      active = false;
-    };
-  }, []);
+      notifyUnauthorizedResponse(res);
+      const data = await res.json();
+      if (!res.ok || !data?.success) {
+        alert(data?.message || 'Không thể hủy đơn hàng.');
+        return;
+      }
+
+      alert(data?.message || 'Đã hủy đơn hàng thành công!');
+      await loadOrders(false);
+    } catch (err: any) {
+      alert(err?.message || 'Lỗi kết nối khi hủy đơn hàng.');
+    } finally {
+      setCancellingKey(null);
+    }
+  };
 
   if (loading) {
     return (
@@ -229,16 +314,19 @@ export const OrderHistoryPage: React.FC = () => {
 
       <div className="space-y-4">
         {orders.map((order, idx) => {
+          const rowKey = `${order.id ?? 'order'}-${idx}`;
           const displayCode = order.orderCode || order.id;
           const totalMoney = Number(order.finalAmount ?? order.amount ?? 0);
           const payMethod = order.paymentMethod || order.method || 'COD';
           const addr = order.shippingAddressSnapshot || order.shippingInfo || {};
           const receiverName = addr.recipientName || addr.fullName || 'Khách hàng';
           const receiverPhone = addr.phone || '';
+          const showCancelBtn = canCancelOrder(order);
+          const isCancelling = cancellingKey === rowKey;
 
           return (
             <div
-              key={order.id ?? idx}
+              key={rowKey}
               className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4"
             >
               <div className="flex flex-wrap justify-between items-center border-b pb-3 text-xs gap-2">
@@ -278,7 +366,7 @@ export const OrderHistoryPage: React.FC = () => {
                 })}
               </div>
 
-              <div className="pt-3 border-t border-slate-100 flex flex-wrap justify-between items-center text-xs gap-2">
+              <div className="pt-3 border-t border-slate-100 flex flex-wrap justify-between items-center text-xs gap-3">
                 <div className="space-y-0.5">
                   <p className="text-slate-500">
                     Thanh toán: <span className="font-medium text-slate-800">{payMethod}</span>
@@ -296,11 +384,35 @@ export const OrderHistoryPage: React.FC = () => {
                     </span>
                   </p>
                 </div>
-                <div className="text-right">
-                  <span className="text-slate-500 mr-2">Tổng tiền:</span>
-                  <span className="font-black text-blue-600 text-base">
-                    {totalMoney.toLocaleString('vi-VN')} đ
-                  </span>
+
+                <div className="flex flex-wrap items-center gap-3">
+                  <div className="text-right">
+                    <span className="text-slate-500 mr-2">Tổng tiền:</span>
+                    <span className="font-black text-blue-600 text-base">
+                      {totalMoney.toLocaleString('vi-VN')} đ
+                    </span>
+                  </div>
+
+                  {showCancelBtn && (
+                    <button
+                      type="button"
+                      disabled={isCancelling}
+                      onClick={() => handleCancelOrder(order, rowKey)}
+                      className="px-4 py-2 rounded-xl border border-red-200 bg-red-50 text-red-700 font-bold text-xs hover:bg-red-100 disabled:opacity-60 flex items-center gap-1.5 transition"
+                    >
+                      {isCancelling ? (
+                        <>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          <span>Đang hủy...</span>
+                        </>
+                      ) : (
+                        <>
+                          <XCircle className="w-3.5 h-3.5" />
+                          <span>Hủy đơn</span>
+                        </>
+                      )}
+                    </button>
+                  )}
                 </div>
               </div>
             </div>

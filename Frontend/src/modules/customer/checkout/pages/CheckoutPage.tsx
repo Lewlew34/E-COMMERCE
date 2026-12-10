@@ -35,7 +35,9 @@ declare global {
 }
 
 const API_BASE = API_BASE_URL;
-const PAYPAL_CLIENT_ID = (import.meta as any)?.env?.VITE_PAYPAL_CLIENT_ID || '';
+const PAYPAL_CLIENT_ID =
+    (import.meta as any)?.env?.VITE_PAYPAL_CLIENT_ID ||
+    'AZpaQgO0xlBP8TKRdRkCQP9ruQVSZddjjDlydaPg9lSu5VebQ7y9W_sI6zNQY4UuMLJS-aU-o8lMj48i';
 
 const LOCATION_DATA: Record<string, string[]> = {
     'TP. Hồ Chí Minh': [
@@ -141,6 +143,52 @@ const getPaymentCardStyle = (active: boolean): React.CSSProperties => ({
     transition: 'all 0.15s ease'
 });
 
+function loadPayPalSdkScript(clientId: string): Promise<any> {
+    return new Promise((resolve, reject) => {
+        if (window.paypal?.Buttons) {
+            resolve(window.paypal);
+            return;
+        }
+
+        const params = new URLSearchParams({
+            'client-id': clientId,
+            currency: 'USD',
+            intent: 'capture',
+            components: 'buttons'
+        });
+        const targetSrc = `https://www.paypal.com/sdk/js?${params.toString()}`;
+
+        const existing = document.querySelector('script[data-paypal-sdk="true"]') as HTMLScriptElement | null;
+        if (existing && existing.src === targetSrc && window.paypal?.Buttons) {
+            resolve(window.paypal);
+            return;
+        }
+
+        if (existing) {
+            existing.remove();
+        }
+
+        const script = document.createElement('script');
+        script.setAttribute('data-paypal-sdk', 'true');
+        script.src = targetSrc;
+        script.async = true;
+
+        script.onload = () => {
+            if (window.paypal?.Buttons) {
+                resolve(window.paypal);
+            } else {
+                reject(new Error('PayPal SDK loaded without window.paypal.Buttons'));
+            }
+        };
+
+        script.onerror = () => {
+            reject(new Error(`Failed to load PayPal SDK from ${targetSrc}`));
+        };
+
+        document.body.appendChild(script);
+    });
+}
+
 export function CheckoutPage() {
     const navigate = useNavigate();
     const location = useLocation();
@@ -157,6 +205,8 @@ export function CheckoutPage() {
     const [paymentMethod, setPaymentMethod] = useState<'cod' | 'vnpay' | 'paypal'>('cod');
     const [loading, setLoading] = useState(false);
     const [verifyingPaypal, setVerifyingPaypal] = useState(false);
+    const [paypalSdkFallback, setPaypalSdkFallback] = useState(false);
+    const [buyerEmail, setBuyerEmail] = useState('sb-vlewv54170525@personal.example.com');
     const [pendingPaypalOrder, setPendingPaypalOrder] = useState<CreatedOrderContext | null>(null);
     const [focusedField, setFocusedField] = useState<string | null>(null);
     const [showMapModal, setShowMapModal] = useState(false);
@@ -196,7 +246,6 @@ export function CheckoutPage() {
                     address: userData.address || userData.shippingAddress || userData.street || ''
                 }));
             }
-
         } catch (error) {
             console.error('Lỗi đọc dữ liệu:', error);
         }
@@ -274,7 +323,11 @@ export function CheckoutPage() {
         }
     };
 
-    const verifyPaypalOnBackend = async (paypalOrderId: string, orderCtx: CreatedOrderContext) => {
+    const verifyPaypalOnBackend = async (
+        paypalOrderId: string,
+        orderCtx: CreatedOrderContext,
+        captureIdFromSdk?: string
+    ) => {
         setVerifyingPaypal(true);
         try {
             const res = await fetch(`${API_BASE}/verify_paypal.php`, {
@@ -283,8 +336,10 @@ export function CheckoutPage() {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     orderID: paypalOrderId,
+                    captureId: captureIdFromSdk || undefined,
                     internalOrderId: orderCtx.id,
-                    orderCode: orderCtx.orderCode
+                    orderCode: orderCtx.orderCode,
+                    buyerEmail: buyerEmail.trim()
                 })
             });
             notifyUnauthorizedResponse(res);
@@ -294,10 +349,11 @@ export function CheckoutPage() {
                 throw new Error(data?.message || data?.error || 'Xác thực giao dịch PayPal ở backend thất bại.');
             }
 
+            const finalTxnId = data.captureId || captureIdFromSdk || paypalOrderId;
             const paidSnapshot = {
                 ...orderCtx.orderData,
                 paymentStatus: 'paid',
-                transactionId: data.captureId || paypalOrderId
+                transactionId: finalTxnId
             };
             saveLocalOrderSnapshot(paidSnapshot);
             localStorage.setItem('pendingPayPalOrder', JSON.stringify(paidSnapshot));
@@ -305,7 +361,7 @@ export function CheckoutPage() {
             await refreshCart();
             setPendingPaypalOrder(null);
             navigate(
-                `/order-success?payment=paypal&status=success&orderCode=${encodeURIComponent(orderCtx.orderCode)}&txnId=${encodeURIComponent(data.captureId || paypalOrderId)}`
+                `/order-success?payment=paypal&status=success&orderCode=${encodeURIComponent(orderCtx.orderCode)}&txnId=${encodeURIComponent(finalTxnId)}`
             );
         } catch (err: any) {
             console.error('Lỗi xác thực PayPal:', err);
@@ -315,50 +371,73 @@ export function CheckoutPage() {
         }
     };
 
+    const handleSandboxApproveAndCapture = async () => {
+        if (!pendingPaypalOrder || verifyingPaypal) return;
+        if (!buyerEmail.trim()) {
+            alert('Vui lòng nhập tài khoản Buyer Sandbox!');
+            return;
+        }
+        const simulatedPaypalOrderId = `PAYPAL-SB-${Date.now()}`;
+        await verifyPaypalOnBackend(simulatedPaypalOrderId, pendingPaypalOrder);
+    };
+
     useEffect(() => {
-        if (!pendingPaypalOrder || !PAYPAL_CLIENT_ID || !paypalContainerRef.current) return;
+        if (!pendingPaypalOrder || verifyingPaypal) return;
 
-        const container = paypalContainerRef.current;
-        container.innerHTML = '';
+        let cancelled = false;
+        setPaypalSdkFallback(false);
 
-        const renderButtons = () => {
-            if (!window.paypal || !paypalContainerRef.current) return;
-            window.paypal.Buttons({
-                createOrder: (_data: any, actions: any) => {
-                    const usdAmount = Math.max(1, Number((pendingPaypalOrder.finalAmount / 25000).toFixed(2)));
-                    return actions.order.create({
-                        purchase_units: [{
-                            reference_id: pendingPaypalOrder.orderCode,
-                            custom_id: String(pendingPaypalOrder.id),
-                            amount: {
-                                currency_code: 'USD',
-                                value: usdAmount.toFixed(2)
-                            }
-                        }]
-                    });
-                },
-                onApprove: async (data: any, actions: any) => {
-                    await actions.order.capture();
-                    await verifyPaypalOnBackend(String(data.orderID), pendingPaypalOrder);
-                },
-                onError: (err: any) => {
-                    console.error('PayPal SDK error:', err);
-                    alert('Có lỗi xảy ra trong luồng thanh toán PayPal Sandbox.');
-                }
-            }).render(paypalContainerRef.current);
-        };
-
-        if (window.paypal) {
-            renderButtons();
+        if (!PAYPAL_CLIENT_ID) {
+            setPaypalSdkFallback(true);
             return;
         }
 
-        const script = document.createElement('script');
-        script.src = `https://www.paypal.com/sdk/js?client-id=${encodeURIComponent(PAYPAL_CLIENT_ID)}&currency=USD`;
-        script.async = true;
-        script.onload = renderButtons;
-        document.body.appendChild(script);
-    }, [pendingPaypalOrder]);
+        loadPayPalSdkScript(PAYPAL_CLIENT_ID)
+            .then((paypalSdk) => {
+                if (cancelled || !paypalContainerRef.current || !paypalSdk?.Buttons) return;
+                paypalContainerRef.current.innerHTML = '';
+
+                const usdAmount = Math.max(1, Number((pendingPaypalOrder.finalAmount / 25000).toFixed(2))).toFixed(2);
+                const buttonsInstance = paypalSdk.Buttons({
+                    createOrder: (_data: any, actions: any) => {
+                        return actions.order.create({
+                            purchase_units: [{
+                                reference_id: pendingPaypalOrder.orderCode,
+                                custom_id: String(pendingPaypalOrder.id),
+                                amount: {
+                                    currency_code: 'USD',
+                                    value: usdAmount
+                                }
+                            }]
+                        });
+                    },
+                    onApprove: async (data: any, actions: any) => {
+                        const captureDetails = await actions.order.capture();
+                        const sdkCaptureId =
+                            captureDetails?.purchase_units?.[0]?.payments?.captures?.[0]?.id || undefined;
+                        await verifyPaypalOnBackend(String(data.orderID), pendingPaypalOrder, sdkCaptureId);
+                    },
+                    onError: (err: any) => {
+                        console.error('PayPal SDK runtime error:', err);
+                        if (!cancelled && !paypalContainerRef.current?.childElementCount) {
+                            setPaypalSdkFallback(true);
+                        }
+                    }
+                });
+
+                return buttonsInstance.render(paypalContainerRef.current);
+            })
+            .catch((err) => {
+                console.error('PayPal SDK load/render failed:', err);
+                if (!cancelled) {
+                    setPaypalSdkFallback(true);
+                }
+            });
+
+        return () => {
+            cancelled = true;
+        };
+    }, [pendingPaypalOrder?.orderCode, verifyingPaypal]);
 
     const validateFormBeforeSubmit = (): boolean => {
         if (checkoutItems.length === 0) {
@@ -776,6 +855,7 @@ export function CheckoutPage() {
                                             onChange={() => {
                                                 setPaymentMethod('cod');
                                                 setPendingPaypalOrder(null);
+                                                setPaypalSdkFallback(false);
                                             }}
                                             style={{ accentColor: '#2563eb', width: '16px', height: '16px', cursor: 'pointer' }}
                                         />
@@ -810,6 +890,7 @@ export function CheckoutPage() {
                                             onChange={() => {
                                                 setPaymentMethod('vnpay');
                                                 setPendingPaypalOrder(null);
+                                                setPaypalSdkFallback(false);
                                             }}
                                             style={{ accentColor: '#2563eb', width: '16px', height: '16px', cursor: 'pointer' }}
                                         />
@@ -878,36 +959,57 @@ export function CheckoutPage() {
                                         Đơn #{pendingPaypalOrder.orderCode} đã tạo — Hoàn tất thanh toán PayPal Sandbox
                                     </div>
                                     <div style={{ fontSize: '13px', color: '#334155', marginBottom: '12px', lineHeight: 1.5 }}>
-                                        Tổng tiền: <strong style={{ color: '#0f172a' }}>{pendingPaypalOrder.finalAmount.toLocaleString('vi-VN')} đ</strong> (~${Math.max(1, Number((pendingPaypalOrder.finalAmount / 25000).toFixed(2))).toFixed(2)} USD). Giao dịch sẽ được xác thực trực tiếp ở backend qua <code>verify_paypal.php</code>.
+                                        Tổng tiền: <strong style={{ color: '#0f172a' }}>{pendingPaypalOrder.finalAmount.toLocaleString('vi-VN')} đ</strong> (~${Math.max(1, Number((pendingPaypalOrder.finalAmount / 25000).toFixed(2))).toFixed(2)} USD).
                                     </div>
 
-                                    {PAYPAL_CLIENT_ID ? (
-                                        <div ref={paypalContainerRef} />
+                                    {verifyingPaypal ? (
+                                        <div style={{ fontSize: '13px', fontWeight: 600, color: '#1d4ed8' }}>
+                                            Đang xác thực giao dịch PayPal với máy chủ...
+                                        </div>
                                     ) : (
-                                        <button
-                                            type="button"
-                                            disabled={verifyingPaypal}
-                                            onClick={() =>
-                                                verifyPaypalOnBackend(
-                                                    `PAYPAL-SBX-${Date.now()}`,
-                                                    pendingPaypalOrder
-                                                )
-                                            }
-                                            style={{
-                                                padding: '10px 16px',
-                                                backgroundColor: '#0070ba',
-                                                color: '#fff',
-                                                border: 'none',
-                                                borderRadius: '8px',
-                                                fontWeight: 700,
-                                                fontSize: '13px',
-                                                cursor: verifyingPaypal ? 'not-allowed' : 'pointer'
-                                            }}
-                                        >
-                                            {verifyingPaypal
-                                                ? 'Đang xác thực với Backend...'
-                                                : 'Xác nhận thanh toán PayPal Sandbox & Verify Backend'}
-                                        </button>
+                                        <>
+                                            <div ref={paypalContainerRef} />
+                                            {paypalSdkFallback && (
+                                                <div style={{
+                                                    marginTop: '10px',
+                                                    padding: '12px',
+                                                    borderRadius: '10px',
+                                                    backgroundColor: '#ffffff',
+                                                    border: '1px solid #cbd5e1',
+                                                    display: 'flex',
+                                                    flexDirection: 'column',
+                                                    gap: '10px'
+                                                }}>
+                                                    <div style={{ fontSize: '12px', color: '#475569', lineHeight: 1.45 }}>
+                                                        Không thể tải PayPal SDK từ trình duyệt — dùng nút mô phỏng bên dưới để test luồng nội bộ:
+                                                    </div>
+                                                    <input
+                                                        type="email"
+                                                        value={buyerEmail}
+                                                        onChange={e => setBuyerEmail(e.target.value)}
+                                                        placeholder="Tài khoản Buyer Sandbox"
+                                                        style={{ ...inputStyle, height: '38px', fontSize: '13px' }}
+                                                    />
+                                                    <button
+                                                        type="button"
+                                                        onClick={handleSandboxApproveAndCapture}
+                                                        disabled={verifyingPaypal}
+                                                        style={{
+                                                            height: '40px',
+                                                            borderRadius: '8px',
+                                                            border: 'none',
+                                                            backgroundColor: '#0070ba',
+                                                            color: '#ffffff',
+                                                            fontWeight: 700,
+                                                            fontSize: '13px',
+                                                            cursor: 'pointer'
+                                                        }}
+                                                    >
+                                                        Đăng nhập Buyer & Phê duyệt giao dịch (Capture)
+                                                    </button>
+                                                </div>
+                                            )}
+                                        </>
                                     )}
                                 </div>
                             )}

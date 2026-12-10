@@ -143,7 +143,6 @@ if ($action === 'create' && $method === 'POST') {
         json_error('Tọa độ địa chỉ không hợp lệ.', 422);
     }
 
-    // Combine repeated variants before locking stock so each variant is checked and deducted once.
     $quantitiesByVariant = [];
     foreach ($items as $item) {
         if (!is_array($item)) {
@@ -296,7 +295,6 @@ if ($action === 'create' && $method === 'POST') {
         'amount' => $subtotal + $shippingFee,
     ]);
 
-    // COD is confirmed as an order immediately; online payment carts are cleared only after gateway confirmation.
     if ($paymentMethod === 'COD') {
         remove_order_quantities_from_cart($pdo, $userId, $orderId);
     }
@@ -465,6 +463,88 @@ if ($action === 'cancel' && $method === 'POST') {
 
     $pdo->commit();
     json_success(null, 'Hủy đơn hàng thành công và đã hoàn lại tồn kho.');
+}
+
+// 4. XÓA ĐƠN HÀNG CỦA KHÁCH HÀNG (DELETE ORDER)
+if ($action === 'delete' && $method === 'POST') {
+    $rawId = $_GET['id'] ?? ($rawBody['id'] ?? ($rawBody['orderId'] ?? null));
+    $orderId = filter_var($rawId, FILTER_VALIDATE_INT);
+    if ($orderId === false || $orderId < 1) {
+        json_error('ID đơn hàng không hợp lệ.', 422);
+    }
+
+    $pdo->beginTransaction();
+    try {
+        $stmt = $pdo->prepare(
+            'SELECT id, order_code, order_status FROM orders WHERE id = :id AND user_id = :user_id FOR UPDATE'
+        );
+        $stmt->execute(['id' => $orderId, 'user_id' => $userId]);
+        $order = $stmt->fetch();
+
+        if (!$order) {
+            $pdo->rollBack();
+            json_error('Không tìm thấy đơn hàng của bạn.', 404);
+        }
+
+        $effectiveStatus = resolve_effective_order_status($pdo, (int) $orderId, (string) ($order['order_status'] ?? 'pending'));
+        if ($effectiveStatus !== 'cancelled') {
+            $itemsStmt = $pdo->prepare(
+                'SELECT oi.variant_id, oi.quantity, pv.stock_quantity
+                 FROM order_items oi
+                 JOIN product_variants pv ON pv.id = oi.variant_id
+                 WHERE oi.order_id = :order_id FOR UPDATE'
+            );
+            $itemsStmt->execute(['order_id' => $orderId]);
+
+            foreach ($itemsStmt->fetchAll() as $item) {
+                $prevStock = (int) $item['stock_quantity'];
+                $restoredStock = $prevStock + (int) $item['quantity'];
+
+                $pdo->prepare('UPDATE product_variants SET stock_quantity = :stock WHERE id = :variant_id')
+                    ->execute(['stock' => $restoredStock, 'variant_id' => (int) $item['variant_id']]);
+
+                $pdo->prepare(
+                    'INSERT INTO inventory_logs (variant_id, type, quantity_changed, previous_stock, new_stock, reference_id, created_by)
+                     VALUES (:variant_id, "return", :quantity, :previous_stock, :new_stock, :reference_id, :created_by)'
+                )->execute([
+                    'variant_id' => (int) $item['variant_id'],
+                    'quantity' => (int) $item['quantity'],
+                    'previous_stock' => $prevStock,
+                    'new_stock' => $restoredStock,
+                    'reference_id' => $order['order_code'],
+                    'created_by' => $userId,
+                ]);
+            }
+        }
+
+        try {
+            $pdo->prepare('DELETE FROM seller_order_status WHERE order_id = :order_id')
+                ->execute(['order_id' => $orderId]);
+        } catch (\Throwable $e) {
+            // Bỏ qua nếu bảng không tồn tại
+        }
+
+        try {
+            $pdo->prepare('DELETE FROM payments WHERE order_id = :order_id')
+                ->execute(['order_id' => $orderId]);
+        } catch (\Throwable $e) {
+            // Bỏ qua nếu bảng không có ràng buộc này
+        }
+
+        $pdo->prepare('DELETE FROM order_items WHERE order_id = :order_id')
+            ->execute(['order_id' => $orderId]);
+
+        $pdo->prepare('DELETE FROM orders WHERE id = :id AND user_id = :user_id')
+            ->execute(['id' => $orderId, 'user_id' => $userId]);
+
+        $pdo->commit();
+        json_success(null, 'Đã xóa đơn hàng thành công.');
+    } catch (\Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        json_error('Không thể xóa đơn hàng: ' . $e->getMessage(), 500);
+    }
 }
 
 json_error('Hành động không hợp lệ.', 404);
