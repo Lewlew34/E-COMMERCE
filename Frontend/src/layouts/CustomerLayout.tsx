@@ -27,6 +27,7 @@ import { useWishlist } from '../contexts/WishlistContext';
 import { useAuthModal } from '../contexts/AuthModalContext';
 import { AIChatWidget } from '../components/common/AIChatWidget';
 import { TawkToChat } from '../components/common/TawkToChat';
+import { MailchimpSubscribeForm } from '../components/common/MailchimpSubscribeForm';
 import { ChatNotificationLink } from '../modules/chat/components/ChatNotificationLink';
 
 export const CustomerLayout: React.FC = () => {
@@ -425,10 +426,14 @@ export const CustomerLayout: React.FC = () => {
             </p>
             <Link
               to="/seller/register"
-              className="inline-block px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold text-xs transition-colors shadow"
+              className="inline-block px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold text-xs transition-colors shadow mb-4"
             >
               Đăng ký mở gian hàng ngay
             </Link>
+
+            <div className="pt-4 border-t border-slate-800">
+              <MailchimpSubscribeForm />
+            </div>
           </div>
         </div>
 
@@ -441,6 +446,5 @@ export const CustomerLayout: React.FC = () => {
       <AIChatWidget />
       <TawkToChat />
     </div>
-
   );
 };
