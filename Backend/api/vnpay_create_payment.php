@@ -14,6 +14,10 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     json_error('Phương thức yêu cầu không hợp lệ.', 405);
 }
 
+if ($vnp_TmnCode === '' || $vnp_HashSecret === '') {
+    json_error('Cấu hình VNPay Sandbox còn thiếu. Hãy kiểm tra VNPAY_TMN_CODE và VNPAY_HASH_SECRET trong .env.', 503);
+}
+
 $customer = require_customer();
 $customerId = $customer['id'];
 $customerStatus = get_db_connection()->prepare('SELECT role, status FROM users WHERE id = :id LIMIT 1');
@@ -65,6 +69,8 @@ $vnp_OrderType = 'billpayment';
 $vnp_Amount = (string) ($amount * 100);
 $vnp_Locale = 'vn';
 $vnp_IpAddr = (string) ($_SERVER['REMOTE_ADDR'] ?? '127.0.0.1');
+$vnp_CreateDate = date('YmdHis');
+$vnp_ExpireDate = date('YmdHis', time() + 15 * 60);
 
 $configuredReturnUrl = trim((string) ($vnp_Returnurl ?? $vnp_ReturnUrl ?? ''));
 if ($configuredReturnUrl === '' || str_contains($configuredReturnUrl, 'localhost:3000')) {
@@ -79,8 +85,9 @@ $inputData = [
     'vnp_TmnCode' => (string) ($vnp_TmnCode ?? ''),
     'vnp_Amount' => $vnp_Amount,
     'vnp_Command' => 'pay',
-    'vnp_CreateDate' => (string) date('YmdHis'),
+    'vnp_CreateDate' => $vnp_CreateDate,
     'vnp_CurrCode' => 'VND',
+    'vnp_ExpireDate' => $vnp_ExpireDate,
     'vnp_IpAddr' => $vnp_IpAddr,
     'vnp_Locale' => $vnp_Locale,
     'vnp_OrderInfo' => $vnp_OrderInfo,

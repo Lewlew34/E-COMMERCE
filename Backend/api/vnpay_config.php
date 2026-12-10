@@ -3,12 +3,15 @@ declare(strict_types=1);
 
 date_default_timezone_set('Asia/Ho_Chi_Minh');
 
-// THÔNG TIN VNPay SANDBOX
-$vnp_TmnCode = trim("FAGW2HS7");
-$vnp_HashSecret = trim("EQVNKVTAUDQMFTLDLNMPZWIIMZGVTDKW");
-$vnp_Url = "https://sandbox.vnpayment.vn/paymentv2/vpcpay.html";
+require_once dirname(__DIR__) . '/config/env.php';
 
-// Trỏ về callback backend để verify chữ ký & cập nhật DB trước khi chuyển về frontend
-$vnp_Returnurl = "http://localhost/TechMart/Backend/api/vnpay_callback.php";
-$vnp_FrontendUrl = "http://localhost:3000";
-?>
+// VNPay Sandbox credentials and URLs are configured locally in the root .env file.
+$vnp_TmnCode = trim((string) ($_ENV['VNPAY_TMN_CODE'] ?? ''));
+$vnp_HashSecret = trim((string) ($_ENV['VNPAY_HASH_SECRET'] ?? ''));
+$vnp_Url = trim((string) ($_ENV['VNPAY_URL'] ?? ''));
+if ($vnp_Url === '') {
+    $vnp_Url = 'https://sandbox.vnpayment.vn/paymentv2/vpcpay.html';
+}
+
+$vnp_Returnurl = trim((string) ($_ENV['VNPAY_RETURN_URL'] ?? ''));
+$vnp_FrontendUrl = rtrim(trim((string) ($_ENV['FRONTEND_URL'] ?? 'http://localhost:3000')), '/');

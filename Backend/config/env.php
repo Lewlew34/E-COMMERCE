@@ -21,11 +21,13 @@ function load_project_env(): void
     ];
 
     foreach (array_unique($candidatePaths) as $envPath) {
-        if (!is_file($envPath) || !is_readable($envPath)) {
+        if (!is_file($envPath)) {
             continue;
         }
 
-        $lines = file($envPath, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+        // Use file() as the read check; is_readable() may report false on some
+        // Windows PHP setups even when the process can read the file.
+        $lines = @file($envPath, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
         if ($lines === false) {
             continue;
         }
