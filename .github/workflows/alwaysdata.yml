@@ -1,0 +1,135 @@
+name: CI/CD Alwaysdata
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: alwaysdata-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    env:
+      VITE_API_URL: ${{ vars.VITE_API_URL }}
+      VITE_PAYPAL_CLIENT_ID: ${{ vars.VITE_PAYPAL_CLIENT_ID }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: Frontend/package-lock.json
+
+      - name: Validate frontend build variables
+        run: |
+          test -n "$VITE_API_URL" || { echo "Missing Actions variable: VITE_API_URL"; exit 1; }
+          test -n "$VITE_PAYPAL_CLIENT_ID" || { echo "Missing Actions variable: VITE_PAYPAL_CLIENT_ID"; exit 1; }
+
+      - name: Install frontend dependencies
+        working-directory: Frontend
+        run: npm ci
+
+      - name: Lint frontend
+        working-directory: Frontend
+        run: npm run lint
+
+      - name: Build frontend
+        working-directory: Frontend
+        run: npm run build
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+
+      - name: Check PHP syntax
+        shell: bash
+        run: find Backend -type f -name '*.php' -print0 | xargs -0 -r -n 1 php -l
+
+      - name: Validate Alwaysdata deployment settings
+        if: github.ref == 'refs/heads/main' && vars.ALWAYSDATA_DEPLOY_ENABLED == 'true'
+        env:
+          ALWAYSDATA_HOST: ${{ vars.ALWAYSDATA_HOST }}
+          ALWAYSDATA_USER: ${{ vars.ALWAYSDATA_USER }}
+          ALWAYSDATA_ROOT_DIR: ${{ vars.ALWAYSDATA_ROOT_DIR }}
+          ALWAYSDATA_KNOWN_HOSTS: ${{ vars.ALWAYSDATA_KNOWN_HOSTS }}
+          ALWAYSDATA_SSH_PRIVATE_KEY: ${{ secrets.ALWAYSDATA_SSH_PRIVATE_KEY }}
+        run: |
+          test -n "$ALWAYSDATA_HOST" || { echo "Missing Actions variable: ALWAYSDATA_HOST"; exit 1; }
+          test -n "$ALWAYSDATA_USER" || { echo "Missing Actions variable: ALWAYSDATA_USER"; exit 1; }
+          test -n "$ALWAYSDATA_ROOT_DIR" || { echo "Missing Actions variable: ALWAYSDATA_ROOT_DIR"; exit 1; }
+          test "$ALWAYSDATA_ROOT_DIR" != "/" || { echo "ALWAYSDATA_ROOT_DIR must be the site directory, not /"; exit 1; }
+          test -n "$ALWAYSDATA_KNOWN_HOSTS" || { echo "Missing Actions variable: ALWAYSDATA_KNOWN_HOSTS"; exit 1; }
+          test -n "$ALWAYSDATA_SSH_PRIVATE_KEY" || { echo "Missing Actions secret: ALWAYSDATA_SSH_PRIVATE_KEY"; exit 1; }
+
+      - name: Prepare Alwaysdata SSH connection
+        if: github.ref == 'refs/heads/main' && vars.ALWAYSDATA_DEPLOY_ENABLED == 'true'
+        env:
+          ALWAYSDATA_KNOWN_HOSTS: ${{ vars.ALWAYSDATA_KNOWN_HOSTS }}
+          ALWAYSDATA_SSH_PRIVATE_KEY: ${{ secrets.ALWAYSDATA_SSH_PRIVATE_KEY }}
+        run: |
+          install -m 700 -d "$HOME/.ssh"
+          printf '%s\n' "$ALWAYSDATA_SSH_PRIVATE_KEY" > "$HOME/.ssh/alwaysdata_deploy"
+          printf '%s\n' "$ALWAYSDATA_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/alwaysdata_deploy" "$HOME/.ssh/known_hosts"
+
+      - name: Deploy frontend and backend to Alwaysdata
+        if: github.ref == 'refs/heads/main' && vars.ALWAYSDATA_DEPLOY_ENABLED == 'true'
+        env:
+          ALWAYSDATA_HOST: ${{ vars.ALWAYSDATA_HOST }}
+          ALWAYSDATA_USER: ${{ vars.ALWAYSDATA_USER }}
+          ALWAYSDATA_ROOT_DIR: ${{ vars.ALWAYSDATA_ROOT_DIR }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          ssh_opts=(-i "$HOME/.ssh/alwaysdata_deploy" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -p 22)
+          remote="$ALWAYSDATA_USER@$ALWAYSDATA_HOST"
+          remote_root="${ALWAYSDATA_ROOT_DIR%/}"
+
+          ssh "${ssh_opts[@]}" "$remote" "mkdir -p '$remote_root/Backend/storage/chat'"
+
+          # Sync built frontend files without deleting the PHP backend or server-side env file.
+          rsync -az --delete \
+            --exclude='/.env' \
+            --exclude='/Backend/' \
+            --exclude='/.well-known/' \
+            -e "ssh ${ssh_opts[*]}" \
+            Frontend/dist/ "$remote:$remote_root/"
+
+          # Sync PHP code while preserving production credentials and uploaded chat files.
+          rsync -az --delete \
+            --exclude='/.env' \
+            --exclude='/.gitignore' \
+            --exclude='/storage/' \
+            -e "ssh ${ssh_opts[*]}" \
+            Backend/ "$remote:$remote_root/Backend/"
+
+          # Keep the storage access-control file current without touching uploaded files.
+          rsync -az \
+            -e "ssh ${ssh_opts[*]}" \
+            Backend/storage/chat/.htaccess "$remote:$remote_root/Backend/storage/chat/.htaccess"
+
+      - name: Verify deployed website and API
+        if: github.ref == 'refs/heads/main' && vars.ALWAYSDATA_DEPLOY_ENABLED == 'true'
+        env:
+          VITE_API_URL: ${{ vars.VITE_API_URL }}
+        run: |
+          api_url="${VITE_API_URL%/}"
+          site_url="${api_url%/Backend/api}"
+          curl --fail --silent --show-error --location "$site_url/" --output /dev/null
+          curl --fail --silent --show-error "$api_url/common/products.php" --output /dev/null
