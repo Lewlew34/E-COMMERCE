@@ -12,20 +12,10 @@ import {
   CreditCard,
   RefreshCw
 } from 'lucide-react';
-import { sellerApiService } from '../../../../services/storageService';
+import { sellerApiService, type SellerPaymentRecord } from '../../../../services/storageService';
 import type { Order, OrderStatus } from '../../../../types/ecommerce.types';
 import { formatCurrencyVN } from '../../../../utils/format';
 import { useToast } from '../../../../contexts/ToastContext';
-
-interface SellerPaymentRow {
-  orderCode: string;
-  transactionId: string;
-  paymentMethod: string;
-  amount: number;
-  createdAt: string;
-  paymentStatus: string;
-  orderStatusLabel: string;
-}
 
 const mapStatusToOrderStatus = (raw: any): OrderStatus => {
   const s = String(raw || 'pending').toLowerCase();
@@ -109,13 +99,14 @@ const mapLocalToOrder = (o: any, idx: number): Order => {
 
 export const SellerOrdersPage: React.FC = () => {
   const [orders, setOrders] = useState<Order[]>([]);
-  const [paymentHistory, setPaymentHistory] = useState<SellerPaymentRow[]>([]);
+  const [paymentHistory, setPaymentHistory] = useState<SellerPaymentRecord[]>([]);
+  const [paymentHistoryError, setPaymentHistoryError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
   const { showToast } = useToast();
 
-  const buildMergedOrders = async (): Promise<{ allOrders: Order[]; payments: SellerPaymentRow[] }> => {
+  const buildMergedOrders = async (): Promise<Order[]> => {
     const localRaw = readLocalSellerOrders();
     const localMapped = localRaw.map(mapLocalToOrder);
 
@@ -153,64 +144,52 @@ export const SellerOrdersPage: React.FC = () => {
       ...apiOrders.filter(o => !seenCodes.has(String(o.orderCode)))
     ];
 
-    const payments: SellerPaymentRow[] = allOrders.map((o, idx) => {
-      const matchedLocal = localRaw.find(
-        raw => String(raw.orderCode || raw.id) === String(o.orderCode)
-      );
-      const isFailed = o.orderStatus === 'cancelled' || String(matchedLocal?.status || '').toLowerCase().includes('thất bại');
-      const methodLabel = String(matchedLocal?.paymentMethod || matchedLocal?.method || o.paymentMethod || 'VNPay QR Sandbox');
-
-      return {
-        orderCode: String(o.orderCode),
-        transactionId: String(
-          matchedLocal?.transactionId ||
-            matchedLocal?.vnp_TransactionNo ||
-            matchedLocal?.vnp_BankTranNo ||
-            `TXN-${o.orderCode || idx + 1}`
-        ),
-        paymentMethod: methodLabel,
-        amount: Number(o.finalAmount || 0),
-        createdAt: o.createdAt || new Date().toISOString(),
-        paymentStatus:
-          matchedLocal?.paymentStatus ||
-          (isFailed
-            ? 'Thanh toán thất bại / Hủy'
-            : methodLabel.toLowerCase().includes('cod')
-              ? 'Chờ thanh toán (COD)'
-              : 'Đã thanh toán'),
-        orderStatusLabel:
-          o.orderStatus === 'pending'
-            ? 'Chờ xác nhận'
-            : o.orderStatus === 'confirmed'
-              ? 'Đã duyệt'
-              : o.orderStatus === 'shipping'
-                ? 'Đang giao'
-                : o.orderStatus === 'delivered'
-                  ? 'Hoàn thành'
-                  : 'Đã hủy'
-      };
-    });
-
-    return { allOrders, payments };
+    return allOrders;
   };
 
   const refreshOrders = async () => {
-    const { allOrders, payments } = await buildMergedOrders();
-    setOrders(allOrders);
-    setPaymentHistory(payments);
-    if (selectedOrder) {
-      setSelectedOrder(allOrders.find(order => String(order.orderCode) === String(selectedOrder.orderCode)) || null);
+    const [ordersResult, paymentsResult] = await Promise.allSettled([
+      buildMergedOrders(),
+      sellerApiService.getPaymentHistory()
+    ]);
+
+    if (ordersResult.status === 'fulfilled') {
+      setOrders(ordersResult.value);
+      if (selectedOrder) {
+        setSelectedOrder(ordersResult.value.find(order => String(order.orderCode) === String(selectedOrder.orderCode)) || null);
+      }
+    }
+    if (paymentsResult.status === 'fulfilled') {
+      setPaymentHistory(paymentsResult.value);
+      setPaymentHistoryError(null);
+    } else {
+      setPaymentHistoryError(paymentsResult.reason instanceof Error ? paymentsResult.reason.message : 'Không tải được lịch sử thanh toán.');
     }
   };
 
   useEffect(() => {
-    buildMergedOrders()
-      .then(({ allOrders, payments }) => {
-        setOrders(allOrders);
-        setPaymentHistory(payments);
-      })
-      .catch(error => showToast(error instanceof Error ? error.message : 'Không tải được đơn hàng.', 'error'))
-      .finally(() => setLoading(false));
+    const loadOrdersAndPayments = async () => {
+      const [ordersResult, paymentsResult] = await Promise.allSettled([
+        buildMergedOrders(),
+        sellerApiService.getPaymentHistory()
+      ]);
+
+      if (ordersResult.status === 'fulfilled') {
+        setOrders(ordersResult.value);
+      } else {
+        showToast(ordersResult.reason instanceof Error ? ordersResult.reason.message : 'Không tải được đơn hàng.', 'error');
+      }
+
+      if (paymentsResult.status === 'fulfilled') {
+        setPaymentHistory(paymentsResult.value);
+      } else {
+        setPaymentHistoryError(paymentsResult.reason instanceof Error ? paymentsResult.reason.message : 'Không tải được lịch sử thanh toán.');
+      }
+
+      setLoading(false);
+    };
+
+    void loadOrdersAndPayments();
 
     const handleStorageChange = () => {
       void refreshOrders();
@@ -466,10 +445,13 @@ export const SellerOrdersPage: React.FC = () => {
               <CreditCard className="w-5 h-5 text-blue-600" /> Lịch Sử Thanh Toán Của Gian Hàng
             </h2>
             <p className="text-xs text-slate-400">
-              Hiển thị phương thức thanh toán, số tiền, thời gian, mã giao dịch và trạng thái thanh toán của đơn
+              Mã giao dịch và trạng thái lấy từ dữ liệu thanh toán; số tiền là sản phẩm thuộc shop trong đơn. Với đơn chưa thanh toán, thời gian là ngày tạo đơn.
             </p>
+            {paymentHistoryError && (
+              <p role="alert" className="mt-1 text-xs text-rose-600">{paymentHistoryError}</p>
+            )}
           </div>
-          <span className="text-xs font-semibold text-slate-500">{paymentHistory.length} giao dịch</span>
+          <span className="text-xs font-semibold text-slate-500">{paymentHistory.length} đơn</span>
         </div>
 
         <div className="overflow-x-auto">
@@ -479,8 +461,8 @@ export const SellerOrdersPage: React.FC = () => {
                 <th className="py-2.5 pr-4">Mã Đơn</th>
                 <th className="py-2.5 px-4">Mã Giao Dịch</th>
                 <th className="py-2.5 px-4">Phương Thức</th>
-                <th className="py-2.5 px-4">Số Tiền</th>
-                <th className="py-2.5 px-4">Thời Gian</th>
+                <th className="py-2.5 px-4">Giá Trị Đơn Của Shop</th>
+                <th className="py-2.5 px-4">Thời Gian Thanh Toán / Tạo Đơn</th>
                 <th className="py-2.5 pl-4">Trạng Thái Thanh Toán</th>
               </tr>
             </thead>
@@ -492,25 +474,27 @@ export const SellerOrdersPage: React.FC = () => {
                   </td>
                 </tr>
               ) : (
-                paymentHistory.map((row, index) => (
-                  <tr key={`${row.orderCode}-${row.transactionId}-${index}`} className="hover:bg-slate-50/50 transition-colors">
+                paymentHistory.map(row => (
+                  <tr key={`${row.orderId}-${row.transactionId || row.createdAt}`} className="hover:bg-slate-50/50 transition-colors">
                     <td className="py-3 pr-4 font-mono font-bold text-blue-600">{row.orderCode}</td>
-                    <td className="py-3 px-4 font-mono text-slate-700">{row.transactionId}</td>
+                    <td className="py-3 px-4 font-mono text-slate-700">{row.transactionId || 'Chưa có mã giao dịch'}</td>
                     <td className="py-3 px-4 text-slate-800">{row.paymentMethod}</td>
                     <td className="py-3 px-4 font-black text-slate-900">{formatCurrencyVN(row.amount)}</td>
                     <td className="py-3 px-4 text-slate-500">
-                      {new Date(row.createdAt).toLocaleString('vi-VN')}
+                      {row.createdAt && !Number.isNaN(new Date(row.createdAt).getTime())
+                        ? new Date(row.createdAt).toLocaleString('vi-VN')
+                        : '—'}
                     </td>
                     <td className="py-3 pl-4">
                       <span
-                        className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
-                          row.paymentStatus.toLowerCase().includes('thất bại') ||
-                          row.paymentStatus.toLowerCase().includes('hủy')
-                            ? 'bg-rose-50 text-rose-700'
-                            : 'bg-emerald-50 text-emerald-700'
+                        className={`px-2 py-0.5 rounded text-[10px] font-semibold ${row.statusKey === 'paid'
+                          ? 'bg-emerald-50 text-emerald-700'
+                          : row.statusKey === 'pending'
+                            ? 'bg-amber-50 text-amber-700'
+                            : 'bg-rose-50 text-rose-700'
                         }`}
                       >
-                        {row.paymentStatus} • {row.orderStatusLabel}
+                        {row.paymentStatus}
                       </span>
                     </td>
                   </tr>

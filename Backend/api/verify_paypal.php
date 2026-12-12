@@ -209,10 +209,8 @@ if ($ownedOrder['payment_status'] !== 'pending' || $ownedOrder['order_status'] !
     send_paypal_json(['success' => false, 'message' => 'Đơn hàng không còn đủ điều kiện thanh toán.'], 409);
 }
 
-$clientId = paypal_env_val('PAYPAL_CLIENT_ID')
-    ?: 'AZpaQgO0xlBP8TKRdRkCQP9ruQVSZddjjDlydaPg9lSu5VebQ7y9W_sl6zNQY4UuMLJS-aU-o8lMj48i';
-$secret = paypal_env_val('PAYPAL_SECRET', 'PAYPAL_CLIENT_SECRET')
-    ?: 'EHOVltAIGVx2ksxUmYHF6OT7YitOWxQV0iGUrnGgvGXpFQ60Sd7jrNEKU0LL_u_Sy0lpazXLdGDCcwsP';
+$clientId = paypal_env_val('PAYPAL_CLIENT_ID');
+$secret = paypal_env_val('PAYPAL_SECRET', 'PAYPAL_CLIENT_SECRET');
 $paypalEnv = strtolower(paypal_env_val('PAYPAL_ENV', 'PAYPAL_MODE') ?: 'sandbox');
 $paypalBaseUrl = $paypalEnv === 'live'
     ? 'https://api-m.paypal.com'
@@ -231,6 +229,88 @@ $grossAmount = max(1, round((float) $ownedOrder['final_amount'] / 25000, 2));
 $currency = 'USD';
 $captureId = $sdkCaptureIdInput !== '' ? $sdkCaptureIdInput : $paypalOrderId;
 $customRef = null;
+
+function paypal_http_request(
+    string $url,
+    string $method,
+    array $headers = [],
+    ?string $body = null,
+    ?string $basicAuth = null
+): array {
+    $method = strtoupper($method);
+
+    if (function_exists('curl_init')) {
+        $ch = curl_init($url);
+        $options = [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_CUSTOMREQUEST => $method,
+            CURLOPT_HTTPHEADER => $headers,
+            CURLOPT_TIMEOUT => 20,
+            CURLOPT_SSL_VERIFYPEER => true,
+            CURLOPT_SSL_VERIFYHOST => 2,
+        ];
+        if ($body !== null) {
+            $options[CURLOPT_POSTFIELDS] = $body;
+        }
+        if ($basicAuth !== null) {
+            $options[CURLOPT_USERPWD] = $basicAuth;
+            $options[CURLOPT_HTTPAUTH] = CURLAUTH_BASIC;
+        }
+
+        curl_setopt_array($ch, $options);
+        $response = curl_exec($ch);
+        $error = $response === false ? curl_error($ch) : '';
+        $statusCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+
+        return [
+            'body' => $response === false ? '' : (string) $response,
+            'http' => $statusCode,
+            'error' => $error,
+            'transport' => 'cURL',
+        ];
+    }
+
+    if ($basicAuth !== null) {
+        $headers[] = 'Authorization: Basic ' . base64_encode($basicAuth);
+    }
+    $httpOptions = [
+        'method' => $method,
+        'header' => implode("\r\n", $headers),
+        'ignore_errors' => true,
+        'timeout' => 20,
+    ];
+    if ($body !== null) {
+        $httpOptions['content'] = $body;
+    }
+
+    $context = stream_context_create([
+        'http' => $httpOptions,
+        'ssl' => [
+            'verify_peer' => true,
+            'verify_peer_name' => true,
+        ],
+    ]);
+    $response = @file_get_contents($url, false, $context);
+    $statusCode = 0;
+    foreach (($http_response_header ?? []) as $responseHeader) {
+        if (preg_match('/^HTTP\/\S+\s+(\d{3})/', $responseHeader, $matches)) {
+            $statusCode = (int) $matches[1];
+        }
+    }
+    $error = '';
+    if ($response === false) {
+        $lastError = error_get_last();
+        $error = (string) ($lastError['message'] ?? 'Không thể gửi yêu cầu HTTPS tới PayPal.');
+    }
+
+    return [
+        'body' => $response === false ? '' : (string) $response,
+        'http' => $statusCode,
+        'error' => $error,
+        'transport' => 'HTTPS streams',
+    ];
+}
 
 if ($clientId === '' || $secret === '') {
     send_paypal_json([
@@ -252,27 +332,24 @@ $verifyRealOrder = static function () use (
     &$captureId,
     &$customRef
 ): array {
-    $ch = curl_init();
-    curl_setopt_array($ch, [
-        CURLOPT_URL => "$paypalBaseUrl/v1/oauth2/token",
-        CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_POST => true,
-        CURLOPT_POSTFIELDS => 'grant_type=client_credentials',
-        CURLOPT_USERPWD => "$clientId:$secret",
-        CURLOPT_HTTPHEADER => [
+    $tokenResponse = paypal_http_request(
+        "$paypalBaseUrl/v1/oauth2/token",
+        'POST',
+        [
             'Accept: application/json',
             'Accept-Language: en_US',
+            'Content-Type: application/x-www-form-urlencoded',
         ],
-        CURLOPT_TIMEOUT => 20,
-        CURLOPT_SSL_VERIFYPEER => false,
-        CURLOPT_SSL_VERIFYHOST => 0,
-    ]);
-    $tokenRaw = curl_exec($ch);
-    $curlErr = curl_error($ch);
-    $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        'grant_type=client_credentials',
+        "$clientId:$secret"
+    );
+    $tokenRaw = $tokenResponse['body'];
+    $httpCode = (int) $tokenResponse['http'];
 
-    if ($tokenRaw === false || $curlErr !== '' || $httpCode >= 400) {
-        $detail = $curlErr !== '' ? "cURL: $curlErr" : "HTTP $httpCode ($tokenRaw)";
+    if ($tokenResponse['error'] !== '' || $httpCode === 0 || $httpCode >= 400) {
+        $detail = $tokenResponse['error'] !== ''
+            ? $tokenResponse['transport'] . ': ' . $tokenResponse['error']
+            : "HTTP $httpCode ($tokenRaw)";
         return ['ok' => false, 'http' => $httpCode, 'message' => "Không thể kết nối tới cổng thanh toán PayPal ($detail)."];
     }
 
@@ -282,24 +359,21 @@ $verifyRealOrder = static function () use (
         return ['ok' => false, 'http' => 502, 'message' => 'Không nhận được access token từ PayPal.'];
     }
 
-    $ch = curl_init();
-    curl_setopt_array($ch, [
-        CURLOPT_URL => "$paypalBaseUrl/v2/checkout/orders/" . rawurlencode($paypalOrderId),
-        CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_HTTPHEADER => [
+    $orderResponse = paypal_http_request(
+        "$paypalBaseUrl/v2/checkout/orders/" . rawurlencode($paypalOrderId),
+        'GET',
+        [
             'Content-Type: application/json',
             "Authorization: Bearer $accessToken",
         ],
-        CURLOPT_TIMEOUT => 20,
-        CURLOPT_SSL_VERIFYPEER => false,
-        CURLOPT_SSL_VERIFYHOST => 0,
-    ]);
-    $orderRaw = curl_exec($ch);
-    $orderCurlErr = curl_error($ch);
-    $orderHttpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    );
+    $orderRaw = $orderResponse['body'];
+    $orderHttpCode = (int) $orderResponse['http'];
 
-    if ($orderRaw === false || $orderCurlErr !== '' || $orderHttpCode >= 400) {
-        $detail = $orderCurlErr !== '' ? "cURL: $orderCurlErr" : "HTTP $orderHttpCode";
+    if ($orderResponse['error'] !== '' || $orderHttpCode === 0 || $orderHttpCode >= 400) {
+        $detail = $orderResponse['error'] !== ''
+            ? $orderResponse['transport'] . ': ' . $orderResponse['error']
+            : "HTTP $orderHttpCode";
         return ['ok' => false, 'http' => 502, 'message' => "Không thể xác thực chi tiết giao dịch với PayPal ($detail)."];
     }
 

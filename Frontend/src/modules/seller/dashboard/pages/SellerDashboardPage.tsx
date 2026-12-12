@@ -17,8 +17,6 @@ import type { Order } from '../../../../types/ecommerce.types';
 import { formatCurrencyVN } from '../../../../utils/format';
 import { useToast } from '../../../../contexts/ToastContext';
 
-const SELLER_TRANSACTIONS_URL = 'http://localhost/TechMart/Backend/api/seller/transactions.php';
-
 export const SellerDashboardPage: React.FC = () => {
   const [metrics, setMetrics] = useState<SellerMetrics | null>(null);
   const [orders, setOrders] = useState<Order[]>([]);
@@ -82,14 +80,12 @@ export const SellerDashboardPage: React.FC = () => {
           <p className="text-xs text-slate-400 mt-1">Số liệu được tổng hợp trực tiếp từ database của gian hàng.</p>
         </div>
         <div className="flex items-center gap-2.5 self-start sm:self-auto">
-          <a
-            href={SELLER_TRANSACTIONS_URL}
-            target="_blank"
-            rel="noreferrer"
+          <Link
+            to="/seller/orders"
             className="flex items-center gap-2 px-4 py-2 rounded-lg bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 font-medium text-xs shadow-2xs transition-colors"
           >
             <CreditCard className="w-4 h-4 text-emerald-600" /> Lịch sử thanh toán
-          </a>
+          </Link>
           <button
             type="button"
             onClick={() => navigate('/seller/products')}

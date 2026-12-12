@@ -9,8 +9,6 @@ declare(strict_types=1);
 require_once dirname(__DIR__, 2) . '/config/env.php';
 require_once dirname(__DIR__, 2) . '/config/database.php';
 
-load_root_env();
-
 // Nhận id hoặc slug từ URL
 $id = isset($_GET['id']) ? filter_var($_GET['id'], FILTER_VALIDATE_INT) : null;
 $slug = isset($_GET['slug']) ? trim((string)$_GET['slug']) : '';
@@ -144,7 +142,7 @@ try {
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     
     <!-- Title & SEO Metadata Cơ Bản -->
-    <title><?= htmlspecialchars($productName, ENT_QUOTES, 'UTF-8') ?> - Chính Hãng Giá Tốt | LHK Tech</title>
+    <title><?= htmlspecialchars($productName, ENT_QUOTES, 'UTF-8') ?> | LHK Tech</title>
     <meta name="description" content="<?= htmlspecialchars($metaDesc, ENT_QUOTES, 'UTF-8') ?>">
     <link rel="canonical" href="<?= htmlspecialchars($canonicalUrl, ENT_QUOTES, 'UTF-8') ?>">
 

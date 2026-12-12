@@ -1,10 +1,21 @@
 <?php
+declare(strict_types=1);
+
 date_default_timezone_set('Asia/Ho_Chi_Minh');
 
-$vnp_TmnCode = "2QXUI4J4"; 
-$vnp_HashSecret = "ANVSRVBSJFHQJZLQXWWIQWLRXDRXWW"; // Khóa chuẩn băm HMAC-SHA512
-$vnp_Url = "https://sandbox.vnpayment.vn/paymentv2/vpcpay.html";
-$vnp_Returnurl = "http://localhost/E-Commerce/Backend/config/vnpay_return.php";
+require_once dirname(__DIR__) . '/api/vnpay_config.php';
+
+if ($vnp_TmnCode === '' || $vnp_HashSecret === '') {
+    http_response_code(503);
+    exit('Cấu hình VNPay còn thiếu. Hãy kiểm tra VNPAY_TMN_CODE và VNPAY_HASH_SECRET trong .env.');
+}
+
+if ($vnp_Returnurl === '') {
+    $scheme = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
+    $host = (string) ($_SERVER['HTTP_HOST'] ?? 'localhost');
+    $scriptDir = rtrim(str_replace('\\', '/', dirname((string) ($_SERVER['SCRIPT_NAME'] ?? '/Backend/config/vnpay_create.php'))), '/');
+    $vnp_Returnurl = $scheme . '://' . $host . $scriptDir . '/vnpay_return.php';
+}
 
 $amount = 100000;
 if (isset($_POST['amount']) && is_numeric($_POST['amount'])) {
@@ -50,10 +61,8 @@ foreach ($inputData as $key => $value) {
 }
 
 $vnp_Url = $vnp_Url . "?" . $query;
-if (isset($vnp_HashSecret)) {
-    $vnpSecureHash = hash_hmac('sha512', $hashdata, $vnp_HashSecret);
-    $vnp_Url .= 'vnp_SecureHash=' . $vnpSecureHash;
-}
+$vnpSecureHash = hash_hmac('sha512', $hashdata, $vnp_HashSecret);
+$vnp_Url .= 'vnp_SecureHash=' . $vnpSecureHash;
 
 header('Location: ' . $vnp_Url);
 exit();

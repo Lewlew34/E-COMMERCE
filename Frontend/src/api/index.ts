@@ -8,6 +8,7 @@ export * from './customer/customerOrderApi';
 export * from './customer/customerAddressApi';
 export * from './seller/sellerProductApi';
 export * from './seller/sellerOrderApi';
+export * from './seller/sellerTransactionApi';
 export * from './seller/sellerMetricsApi';
 export * from './admin/adminUserApi';
 export * from './admin/adminMetricsApi';

@@ -36,8 +36,7 @@ declare global {
 
 const API_BASE = API_BASE_URL;
 const PAYPAL_CLIENT_ID =
-    (import.meta as any)?.env?.VITE_PAYPAL_CLIENT_ID ||
-    'AZpaQgO0xlBP8TKRdRkCQP9ruQVSZddjjDlydaPg9lSu5VebQ7y9W_sI6zNQY4UuMLJS-aU-o8lMj48i';
+    (import.meta as any)?.env?.VITE_PAYPAL_CLIENT_ID?.trim() || '';
 
 const LOCATION_DATA: Record<string, string[]> = {
     'TP. Hồ Chí Minh': [

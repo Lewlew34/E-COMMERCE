@@ -418,10 +418,8 @@ if ($isPaid) {
         || str_starts_with($upperTx, 'REF-LOCAL')
         || str_starts_with($upperTx, 'REF-SB');
 
-    $clientId = cancel_env_val('PAYPAL_CLIENT_ID')
-        ?: 'AZpaQgO0xlBP8TKRdRkCQP9ruQVSZddjjDlydaPg9lSu5VebQ7y9W_sl6zNQY4UuMLJS-aU-o8lMj48i';
-    $secret = cancel_env_val('PAYPAL_SECRET', 'PAYPAL_CLIENT_SECRET')
-        ?: 'EHOVltAIGVx2ksxUmYHF6OT7YitOWxQV0iGUrnGgvGXpFQ60Sd7jrNEKU0LL_u_Sy0lpazXLdGDCcwsP';
+    $clientId = cancel_env_val('PAYPAL_CLIENT_ID');
+    $secret = cancel_env_val('PAYPAL_SECRET', 'PAYPAL_CLIENT_SECRET');
     $paypalEnv = strtolower(cancel_env_val('PAYPAL_ENV', 'PAYPAL_MODE') ?: 'sandbox');
     $paypalBaseUrl = $paypalEnv === 'live'
         ? 'https://api-m.paypal.com'

@@ -410,12 +410,14 @@ import {
   authApi,
   sellerProductApi,
   sellerOrderApi,
+  sellerTransactionApi,
   sellerMetricsApi,
   customerOrderApi
 } from '../api';
 
 export type { SellerProductInput } from '../api';
 export type { SellerMetrics } from '../api';
+export type { SellerPaymentRecord } from '../api';
 
 export const phpApiService = {
   async getCatalogLookups(): Promise<{ brands: Brand[]; categories: Category[] }> {
@@ -512,6 +514,10 @@ export const sellerApiService = {
 
   async getOrders(): Promise<Order[]> {
     return sellerOrderApi.getOrders();
+  },
+
+  async getPaymentHistory(): Promise<import('../api').SellerPaymentRecord[]> {
+    return sellerTransactionApi.getPaymentHistory();
   },
 
   async updateOrderStatus(

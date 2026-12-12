@@ -68,7 +68,9 @@ export function usePageMeta(meta: PageMetaOptions) {
     }
 
     // 5. Thẻ Open Graph (Chia sẻ Facebook, Zalo, LinkedIn, Skype)
-    const ogTitle = meta.title ? `${meta.title} | LHK Tech` : 'LHK Tech - Sàn Thương Mại Điện Tử Đồ Công Nghệ';
+    const ogTitle = meta.title
+      ? (meta.title.includes('LHK Tech') ? meta.title : `${meta.title} | LHK Tech`)
+      : 'LHK Tech - Sàn Thương Mại Điện Tử Đồ Công Nghệ';
     const ogDesc = meta.description ? meta.description.replace(/<[^>]*>?/gm, '').trim() : '';
 
     setMetaTag('property', 'og:type', meta.type || 'product');

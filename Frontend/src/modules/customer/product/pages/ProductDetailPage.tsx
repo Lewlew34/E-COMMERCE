@@ -43,7 +43,7 @@ export const ProductDetailPage: React.FC = () => {
 
   // Cập nhật động SEO Meta Tags, Canonical và Open Graph (Facebook/Zalo)
   usePageMeta({
-    title: product ? `${product.name} - Giá tốt chính hãng` : 'Chi tiết sản phẩm công nghệ',
+    title: product ? `${product.name} | LHK Tech` : 'Chi tiết sản phẩm công nghệ | LHK Tech',
     description: product 
       ? (product.description ? product.description.replace(/<[^>]*>?/gm, '').slice(0, 160) : `Mua ${product.name} chính hãng giá ưu đãi nhất tại LHK Tech. Bảo hành chu đáo, giao hàng nhanh.`)
       : 'Sản phẩm công nghệ cao cấp tại LHK Tech',
