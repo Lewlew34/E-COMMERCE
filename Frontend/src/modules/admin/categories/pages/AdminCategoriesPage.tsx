@@ -88,9 +88,6 @@ export const AdminCategoriesPage: React.FC = () => {
             <Tags className="w-5 h-5 text-blue-600" />
             <span>Quản Lý Danh Mục & Thương Hiệu Công Nghệ</span>
           </h1>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Dữ liệu cấu trúc bảng [categories] và [brands] trong CSDL TechEcommerceDB
-          </p>
         </div>
 
         <div className="flex items-center gap-2">

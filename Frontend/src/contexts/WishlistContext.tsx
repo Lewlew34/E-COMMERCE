@@ -1,3 +1,4 @@
+import { useAuth } from './AuthContext';
 import React, { createContext, useContext, useState, useEffect, type ReactNode } from 'react';
 import { wishlistService } from '../services/storageService';
 import { useToast } from './ToastContext';
@@ -12,16 +13,23 @@ interface WishlistContextType {
 const WishlistContext = createContext<WishlistContextType | undefined>(undefined);
 
 export const WishlistProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
-  const [wishlistIds, setWishlistIds] = useState<number[]>([]);
+  const { user } = useAuth();
+  const userId = Number(user?.id) || 0;
+  const [storedWishlist, setStoredWishlist] = useState<{ userId: number; ids: number[] }>({ userId: 0, ids: [] });
+  const wishlistIds = storedWishlist.userId === userId ? storedWishlist.ids : [];
   const { showToast } = useToast();
 
   useEffect(() => {
-    setWishlistIds(wishlistService.getProductIds());
-  }, []);
+    const refresh = () => setStoredWishlist({ userId, ids: userId ? wishlistService.getProductIds(userId) : [] });
+    refresh();
+    window.addEventListener('storage', refresh);
+    return () => window.removeEventListener('storage', refresh);
+  }, [userId]);
 
   const toggleWishlist = (productId: number, productName?: string) => {
-    const isAdded = wishlistService.toggle(productId);
-    setWishlistIds(wishlistService.getProductIds());
+    if (!userId) return;
+    const isAdded = wishlistService.toggle(productId, userId);
+    setStoredWishlist({ userId, ids: wishlistService.getProductIds(userId) });
 
     if (isAdded) {
       showToast(productName ? `Đã lưu "${productName}" vào mục yêu thích!` : 'Đã thêm vào mục yêu thích!', 'success');

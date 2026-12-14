@@ -2,53 +2,27 @@ import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { Heart, ShoppingCart, Trash2, ArrowRight, ArrowLeft } from 'lucide-react';
 import { useCart } from '../../../../contexts/CartContext';
-import { productService } from '../../../../services/storageService';
+import { catalogApi } from '../../../../api/common/catalogApi';
+import { useWishlist } from '../../../../contexts/WishlistContext';
+import type { Product } from '../../../../types/ecommerce.types';
 import { formatCurrencyVN } from '../../../../utils/format';
 
 export const WishlistPage: React.FC = () => {
-  const [wishlistIds, setWishlistIds] = useState<(string | number)[]>([]);
+  const { wishlistIds, toggleWishlist } = useWishlist();
   const { addToCart } = useCart();
-
-  // Hàm lấy key Wishlist độc lập theo tài khoản hiện tại (giống Shopee)
-  const getWishlistStorageKey = () => {
-    const currentUserStr =
-      localStorage.getItem('currentUser') ||
-      localStorage.getItem('user') ||
-      localStorage.getItem('auth_user') ||
-      localStorage.getItem('loggedUser') ||
-      'default_user';
-    return `wishlist_${currentUserStr}`;
-  };
-
-  // Đọc danh sách yêu thích riêng của user khi vào trang
+  const [favoritedProducts, setFavoritedProducts] = useState<Product[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   useEffect(() => {
-    try {
-      const savedWishlist = JSON.parse(localStorage.getItem(getWishlistStorageKey()) || '[]');
-      setWishlistIds(savedWishlist);
-    } catch (error) {
-      console.error('Lỗi đọc wishlist:', error);
-      setWishlistIds([]);
-    }
-  }, []);
-
-  // Hàm bật/tắt yêu thích và lưu vào kho riêng của user hiện tại
-  const toggleWishlist = (productId: string | number) => {
-    let updated: (string | number)[];
-    if (wishlistIds.includes(productId)) {
-      updated = wishlistIds.filter(id => id !== productId);
-    } else {
-      updated = [...wishlistIds, productId];
-    }
-    setWishlistIds(updated);
-    try {
-      localStorage.setItem(getWishlistStorageKey(), JSON.stringify(updated));
-    } catch (error) {
-      console.error('Lỗi lưu wishlist:', error);
-    }
-  };
-
-  const allProducts = productService.getAll();
-  const favoritedProducts = allProducts.filter(p => wishlistIds.includes(p.id));
+    let active = true;
+    setLoading(true);
+    setError('');
+    Promise.all(wishlistIds.map(id => catalogApi.getProductDetail(id))).then(products => {
+      if (active) setFavoritedProducts(products.filter((product): product is Product => product !== null));
+    }).catch(() => { if (active) setError('Không thể tải sản phẩm yêu thích. Vui lòng tải lại trang.'); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [wishlistIds]);
 
   return (
     <div className="max-w-6xl mx-auto px-4 py-8 space-y-6">
@@ -64,7 +38,7 @@ export const WishlistPage: React.FC = () => {
         </div>
       </div>
 
-      {favoritedProducts.length === 0 ? (
+      {loading ? <p role="status">Đang tải sản phẩm yêu thích…</p> : error ? <p role="alert" className="text-red-600">{error}</p> : favoritedProducts.length === 0 ? (
         <div className="bg-white rounded-3xl border border-slate-200 p-12 text-center space-y-3">
           <div className="w-16 h-16 rounded-full bg-red-50 text-red-400 flex items-center justify-center mx-auto">
             <Heart className="w-8 h-8" />
@@ -120,6 +94,7 @@ export const WishlistPage: React.FC = () => {
                     {formatCurrencyVN(firstVariant?.price || 0)}
                   </span>
                   <button
+                    disabled={!firstVariant || firstVariant.stockQuantity < 1}
                     onClick={() => firstVariant && addToCart(firstVariant.id, 1)}
                     className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold transition-colors cursor-pointer"
                   >

@@ -352,10 +352,7 @@ export const addressService = {
 // ==========================================
 export const wishlistService = {
   getProductIds(userId: number = 1): number[] {
-    const stored = getStored<Array<{ userId: number; productId: number }>>(STORAGE_KEYS.WISHLIST, [
-      { userId: 1, productId: 2 },
-      { userId: 1, productId: 5 }
-    ]);
+    const stored = getStored<Array<{ userId: number; productId: number }>>(STORAGE_KEYS.WISHLIST, []);
     return stored.filter(w => w.userId === userId).map(w => w.productId);
   },
 
