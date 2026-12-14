@@ -8,10 +8,21 @@ require_once dirname(__DIR__, 2) . '/core/response.php';
 try {
     $conn = get_db_connection();
     $limit = isset($_GET['limit']) ? max(1, min(100, (int) $_GET['limit'])) : 50;
+    $page = max(1, (int) ($_GET['page'] ?? 1));
+    $offset = ($page - 1) * $limit;
+    $sort = (string) ($_GET['sort'] ?? 'newest');
+    if (!in_array($sort, ['newest', 'best_selling'], true)) json_error('Kiểu sắp xếp không hợp lệ.', 422);
+    $orderBy = $sort === 'best_selling' ? 'sold_count DESC, p.created_at DESC, p.id DESC' : 'p.created_at DESC, p.id DESC';
+    $minPrice = isset($_GET['min_price']) ? filter_var($_GET['min_price'], FILTER_VALIDATE_FLOAT) : null;
+    $maxPrice = isset($_GET['max_price']) ? filter_var($_GET['max_price'], FILTER_VALIDATE_FLOAT) : null;
+    if ($minPrice === false || $maxPrice === false || ($minPrice !== null && $minPrice < 0) || ($maxPrice !== null && $maxPrice < 0) || ($minPrice !== null && $maxPrice !== null && $minPrice > $maxPrice)) json_error('Khoảng giá không hợp lệ.', 422);
+    $priceFilter = '';
+    if ($minPrice !== null) $priceFilter .= ' AND v.price >= :min_price';
+    if ($maxPrice !== null) $priceFilter .= ' AND v.price <= :max_price';
 
     $query = "
         SELECT 
-            p.id, p.name, p.slug, p.description, p.specifications,
+            p.id, p.name, p.slug, p.description, p.specifications, p.created_at,
             b.id AS brand_id, b.name AS brand_name, b.slug AS brand_slug, b.logo AS brand_logo,
             c.id AS category_id, c.name AS category_name, c.slug AS category_slug,
             MIN(CASE
@@ -35,24 +46,39 @@ try {
                      THEN fs.end_time ELSE NULL END) AS flash_sale_end_time,
             SUM(v.stock_quantity) AS total_stock,
             MIN(v.image) AS thumbnail,
-            MIN(v.id) AS variant_id
+            MIN(v.id) AS variant_id,
+            COALESCE(MAX(sales.sold_count), 0) AS sold_count
         FROM products p
         LEFT JOIN brands b ON p.brand_id = b.id
         LEFT JOIN categories c ON p.category_id = c.id
         LEFT JOIN users seller ON seller.id = p.seller_id
-        LEFT JOIN product_variants v ON p.id = v.product_id
+        JOIN product_variants v ON p.id = v.product_id $priceFilter
         LEFT JOIN flash_sale_items fsi ON fsi.variant_id = v.id
         LEFT JOIN flash_sales fs ON fs.id = fsi.flash_sale_id
+        LEFT JOIN (
+            SELECT pv.product_id, SUM(oi.quantity) AS sold_count
+            FROM order_items oi
+            JOIN product_variants pv ON pv.id = oi.variant_id
+            JOIN orders o ON o.id = oi.order_id
+            LEFT JOIN seller_order_status sos ON sos.order_id = o.id AND sos.seller_id = oi.seller_id
+            WHERE o.order_status <> 'cancelled'
+              AND COALESCE(sos.status, o.order_status) = 'delivered'
+              AND o.payment_status NOT IN ('failed', 'refunded')
+            GROUP BY pv.product_id
+        ) sales ON sales.product_id = p.id
         WHERE p.status = 'published'
           AND (p.seller_id IS NULL OR seller.status = 'active')
-        GROUP BY p.id, p.name, p.slug, p.description, p.specifications,
+        GROUP BY p.id, p.name, p.slug, p.description, p.specifications, p.created_at,
                  b.id, b.name, b.slug, b.logo, c.id, c.name, c.slug
-        ORDER BY p.id DESC
-        LIMIT :limit
+        ORDER BY $orderBy
+        LIMIT :limit OFFSET :offset
     ";
 
     $stmt = $conn->prepare($query);
     $stmt->bindValue(':limit', $limit, PDO::PARAM_INT);
+    $stmt->bindValue(':offset', $offset, PDO::PARAM_INT);
+    if ($minPrice !== null) $stmt->bindValue(':min_price', $minPrice);
+    if ($maxPrice !== null) $stmt->bindValue(':max_price', $maxPrice);
     $stmt->execute();
     
     $products = [];

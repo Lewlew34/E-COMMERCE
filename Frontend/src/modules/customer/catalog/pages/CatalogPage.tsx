@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
 import { SlidersHorizontal, Star, ShoppingCart, Heart, Eye } from 'lucide-react';
-import { phpApiService } from '../../../../services/storageService';
 import type { Brand, Category, Product } from '../../../../types/ecommerce.types';
 import { formatCurrencyVN } from '../../../../utils/format';
 import { useCart } from '../../../../contexts/CartContext';
@@ -9,6 +8,7 @@ import { useWishlist } from '../../../../contexts/WishlistContext';
 import { useAuth } from '../../../../contexts/AuthContext';
 import { useAuthModal } from '../../../../contexts/AuthModalContext';
 import { usePageMeta } from '../../../../hooks/usePageMeta';
+import { catalogApi } from '../../../../api/common/catalogApi';
 
 const normalizeFilterValue = (value: string | undefined) =>
   value?.trim().toLocaleLowerCase() || '';
@@ -23,7 +23,14 @@ const normalizeSearchText = (value: string) =>
     .trim();
 
 export const CatalogPage: React.FC = () => {
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const minPrice = Math.max(0, Number(searchParams.get('minPrice') || 0) || 0);
+  const maxPrice = Math.max(minPrice, Number(searchParams.get('maxPrice') || 500000000) || 500000000);
+  const setPrice = (key: 'minPrice' | 'maxPrice', value: number) => {
+    const next = new URLSearchParams(searchParams);
+    next.set(key, String(value));
+    setSearchParams(next, { replace: true });
+  };
   const queryParam = searchParams.get('q') || '';
   const categoryParam = searchParams.get('cat') || 'ALL';
 
@@ -88,12 +95,12 @@ export const CatalogPage: React.FC = () => {
 
   useEffect(() => {
     let active = true;
-    phpApiService.getCatalogData()
-      .then(data => {
+    Promise.all([catalogApi.getAllProductsInPriceRange(minPrice, maxPrice), catalogApi.getBrands(), catalogApi.getCategories()])
+      .then(([products, brands, categories]) => {
         if (!active) return;
-        setAllProducts(data.products);
-        setBrands(data.brands);
-        setCategories(data.categories);
+        setAllProducts(products);
+        setBrands(brands);
+        setCategories(categories);
       })
       .catch(error => {
         console.error('Không thể tải dữ liệu danh mục từ PHP API:', error);
@@ -108,7 +115,7 @@ export const CatalogPage: React.FC = () => {
       });
 
     return () => { active = false; };
-  }, []);
+  }, [minPrice, maxPrice]);
 
   useEffect(() => {
     setSelectedCategorySlug(categoryParam);
@@ -194,6 +201,15 @@ export const CatalogPage: React.FC = () => {
             </div>
 
             {/* Categories */}
+            <div>
+              <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider mb-2.5">Khoảng giá</h4>
+              <label className="block text-xs text-slate-600">Từ {formatCurrencyVN(minPrice)}
+                <input aria-label="Giá tối thiểu" type="range" min="0" max={maxPrice} step="100000" value={minPrice} onChange={e => setPrice('minPrice', Number(e.target.value))} className="w-full accent-blue-600" />
+              </label>
+              <label className="block text-xs text-slate-600 mt-3">Đến {formatCurrencyVN(maxPrice)}
+                <input aria-label="Giá tối đa" type="range" min={minPrice} max="500000000" step="100000" value={maxPrice} onChange={e => setPrice('maxPrice', Number(e.target.value))} className="w-full accent-blue-600" />
+              </label>
+            </div>
             <div>
               <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider mb-2.5">
                 Danh Mục Công Nghệ
@@ -324,7 +340,7 @@ export const CatalogPage: React.FC = () => {
                       <div className="flex items-center gap-1.5 mt-2 text-amber-500">
                         <Star className="w-3.5 h-3.5 fill-amber-500" />
                         <span className="text-xs font-bold text-slate-800">{product.rating || 5.0}</span>
-                        <span className="text-[10px] text-slate-400">({product.soldCount || 100} đã bán)</span>
+                        <span className="text-[10px] text-slate-400">({product.soldCount ?? 0} đã bán)</span>
                       </div>
                     </div>
 

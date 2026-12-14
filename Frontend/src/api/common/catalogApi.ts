@@ -3,6 +3,8 @@ import type { Brand, Category, Product } from '../../types/ecommerce.types';
 
 export interface ApiRawProduct {
   id: number;
+  created_at?: string;
+  sold_count?: number | string;
   name: string;
   slug: string;
   description: string | null;
@@ -40,6 +42,7 @@ export function mapRawProductToModel(
 
   return {
     id: Number(item.id),
+    createdAt: item.created_at,
     name: item.name,
     slug: item.slug,
     brandId,
@@ -66,7 +69,7 @@ export function mapRawProductToModel(
     flashSaleEndTime: item.flash_sale_end_time || undefined,
     rating: 5.0,
     reviewCount: 24,
-    soldCount: 15,
+    soldCount: Number(item.sold_count) || 0,
     variants: [{
       id: Number(item.variant_id) || Number(item.id) * 100,
       productId: Number(item.id),
@@ -115,13 +118,26 @@ export const catalogApi = {
     }));
   },
 
-  async getProducts(limit = 50): Promise<Product[]> {
+  async getProducts(limit = 50, sort: 'newest' | 'best_selling' = 'newest'): Promise<Product[]> {
     const [rawProducts, brands, categories] = await Promise.all([
-      apiClient<ApiRawProduct[]>(`common/products.php?limit=${limit}`),
+      apiClient<ApiRawProduct[]>(`common/products.php?limit=${limit}&sort=${sort}`),
       this.getBrands(),
       this.getCategories()
     ]);
     return rawProducts.map(p => mapRawProductToModel(p, brands, categories));
+  },
+
+  async getAllProductsInPriceRange(minPrice?: number, maxPrice?: number): Promise<Product[]> {
+    const [brands, categories] = await Promise.all([this.getBrands(), this.getCategories()]);
+    const result: Product[] = [];
+    for (let page = 1; ; page++) {
+      const params = new URLSearchParams({ limit: '100', page: String(page) });
+      if (minPrice !== undefined) params.set('min_price', String(minPrice));
+      if (maxPrice !== undefined) params.set('max_price', String(maxPrice));
+      const batch = await apiClient<ApiRawProduct[]>(`common/products.php?${params}`);
+      result.push(...batch.map(item => mapRawProductToModel(item, brands, categories)));
+      if (batch.length < 100) return result;
+    }
   },
 
   async getProductDetail(idOrSlug: number | string): Promise<Product | null> {

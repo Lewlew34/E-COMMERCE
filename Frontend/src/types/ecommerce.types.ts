@@ -30,6 +30,7 @@ export type ProductStatus = 'draft' | 'active' | 'archived' | 'pending_review' |
 
 export interface Product {
   id: number;
+  createdAt?: string;
   sellerId?: number | null;
   shopName?: string | null;
   name: string;

@@ -125,7 +125,8 @@ CREATE TABLE `products` (
   `seller_id` int(11) DEFAULT NULL,
   `description` text DEFAULT NULL,
   `specifications` text DEFAULT NULL,
-  `status` varchar(20) DEFAULT 'draft'
+  `status` varchar(20) DEFAULT 'draft',
+  `created_at` timestamp NOT NULL DEFAULT current_timestamp()
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 CREATE TABLE `product_variants` (

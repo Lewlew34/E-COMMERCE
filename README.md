@@ -196,6 +196,7 @@ extension=fileinfo
    4. `Backend/migrations/20261118_chat_replies_and_delete.sql`
    5. `Backend/migrations/20261126_transactions.sql`
    6. `Backend/migrations/20261201_password_reset_otps.sql`
+   7. `Backend/migrations/20261214_product_created_at_local.sql` (chỉ chạy một lần trên database local cũ còn thiếu `products.created_at`; không chạy trên Alwaysdata đã có cột hoặc database tạo từ baseline mới)
 
    File baseline chỉ tạo cấu trúc, không chèn dữ liệu mẫu; database mới sẽ chưa có sản phẩm hay tài khoản demo. Với database đã được tạo từ `techecommercedb.sql`, **không chạy lại baseline hoặc ba migration chat**; chỉ chạy các migration còn thiếu `20261126_transactions.sql` và `20261201_password_reset_otps.sql` khi bảng tương ứng chưa tồn tại. Hãy sao lưu database trước khi áp dụng migration.
 

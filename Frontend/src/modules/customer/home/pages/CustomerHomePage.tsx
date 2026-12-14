@@ -17,7 +17,7 @@ import {
   Heart,
   ShoppingCart
 } from 'lucide-react';
-import { productService, phpApiService } from '../../../../services/storageService';
+import { productService } from '../../../../services/storageService';
 import { formatCurrencyVN } from '../../../../utils/format';
 import { useCart } from '../../../../contexts/CartContext';
 import { useWishlist } from '../../../../contexts/WishlistContext';
@@ -25,6 +25,7 @@ import { useAuth } from '../../../../contexts/AuthContext';
 import { useAuthModal } from '../../../../contexts/AuthModalContext';
 import { usePageMeta } from '../../../../hooks/usePageMeta';
 import type { Product } from '../../../../types/ecommerce.types';
+import { catalogApi } from '../../../../api/common/catalogApi';
 
 export const CustomerHomePage: React.FC = () => {
   usePageMeta({
@@ -56,6 +57,9 @@ export const CustomerHomePage: React.FC = () => {
   };
 
   const [products, setProducts] = useState<Product[]>([]);
+  const [newProducts, setNewProducts] = useState<Product[]>([]);
+  const [bestSellers, setBestSellers] = useState<Product[]>([]);
+  const [catalogError, setCatalogError] = useState('');
   const [loading, setLoading] = useState<boolean>(true);
 
   const categories = productService.getCategories();
@@ -65,13 +69,17 @@ export const CustomerHomePage: React.FC = () => {
     const loadProducts = async () => {
       setLoading(true);
       // Gọi PHP Backend API
-      const apiProducts = await phpApiService.getHomeProducts();
-      
-      if (apiProducts.length > 0) {
+      try {
+        const [apiProducts, newest, topSelling] = await Promise.all([
+          catalogApi.getProducts(8),
+          catalogApi.getProducts(8, 'newest'),
+          catalogApi.getProducts(8, 'best_selling')
+        ]);
         setProducts(apiProducts);
-      } else {
-        // Fallback về dữ liệu storageService hiện tại nếu PHP API chưa chạy
-        setProducts(productService.getAll());
+        setNewProducts(newest);
+        setBestSellers(topSelling.filter(product => (product.soldCount || 0) > 0));
+      } catch {
+        setCatalogError('Không thể tải sản phẩm từ cơ sở dữ liệu.');
       }
       setLoading(false);
     };
@@ -81,6 +89,23 @@ export const CustomerHomePage: React.FC = () => {
 
   const flashSaleProducts = products.filter(p => p.isFlashSale);
   const featuredProducts = products.filter(p => p.isFeatured || !p.isFlashSale);
+
+  const renderRankedSection = (title: string, list: Product[], showSales = false) => list.length > 0 && (
+    <section className="max-w-7xl mx-auto px-4 mt-10">
+      <div className="flex items-center justify-between mb-5">
+        <h2 className="text-lg font-black text-slate-900">{title}</h2>
+        <Link to="/catalog" className="text-xs font-bold text-blue-600 hover:underline">Xem tất cả</Link>
+      </div>
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        {list.map(product => <Link key={product.id} to={`/product/${product.slug}`} className="rounded-2xl border border-slate-200 bg-white p-3 hover:border-blue-500">
+          <img src={product.variants[0]?.image || ''} alt={product.name} className="w-full aspect-square object-cover rounded-xl bg-slate-50" />
+          <div className="mt-2 text-xs font-bold text-slate-900 line-clamp-2">{product.name}</div>
+          <div className="mt-1 text-sm font-bold text-blue-600">{formatCurrencyVN(product.variants[0]?.price || 0)}</div>
+          {showSales && <div className="mt-1 text-xs text-slate-500">Đã bán {product.soldCount}</div>}
+        </Link>)}
+      </div>
+    </section>
+  );
 
   // Flash Sale Countdown Timer synchronized with active sales
   const [timeLeft, setTimeLeft] = useState({ hours: 5, minutes: 42, seconds: 18 });
@@ -119,6 +144,7 @@ export const CustomerHomePage: React.FC = () => {
 
   return (
     <div className="space-y-10 pb-12">
+      {catalogError && <p role="alert" className="max-w-7xl mx-auto px-4 text-sm text-red-600">{catalogError}</p>}
       {/* 1. Hero Promotional Banner */}
       <section className="max-w-7xl mx-auto px-4 pt-4">
         <div className="relative rounded-3xl bg-gradient-to-r from-slate-950 via-slate-900 to-indigo-950 text-white p-8 md:p-12 overflow-hidden shadow-2xl border border-slate-800">
@@ -334,6 +360,8 @@ export const CustomerHomePage: React.FC = () => {
         </section>
       )}
 
+      {renderRankedSection('Sản phẩm mới', newProducts)}
+      {renderRankedSection('Sản phẩm bán chạy', bestSellers, true)}
       {/* 5. Featured Tech Products with Specs Filter */}
       <section className="max-w-7xl mx-auto px-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6">
