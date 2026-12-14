@@ -264,7 +264,7 @@ function refund_paypal_capture(
         CURLOPT_HTTPHEADER => [
             'Content-Type: application/json',
             "Authorization: Bearer $accessToken",
-            'PayPal-Request-Id: refund-' . md5($captureId . '|' . microtime(true)),
+            'PayPal-Request-Id: refund-' . md5($captureId . '|cancel-order'),
         ],
         CURLOPT_TIMEOUT => 20,
         CURLOPT_SSL_VERIFYPEER => false,
@@ -297,32 +297,13 @@ function refund_paypal_capture(
 
 function restore_order_stock_if_possible(PDO $pdo, int $orderId): void
 {
-    $itemTables = ['order_items', 'order_details'];
-    foreach ($itemTables as $tbl) {
-        try {
-            $stmt = $pdo->prepare("SELECT product_id, quantity FROM `$tbl` WHERE order_id = :order_id");
-            $stmt->execute(['order_id' => $orderId]);
-            $rows = $stmt->fetchAll();
-            if (!$rows) {
-                continue;
-            }
-            foreach ($rows as $r) {
-                $pid = (int) ($r['product_id'] ?? 0);
-                $qty = (int) ($r['quantity'] ?? 0);
-                if ($pid > 0 && $qty > 0) {
-                    foreach (['stock', 'quantity', 'stock_quantity'] as $col) {
-                        try {
-                            $upd = $pdo->prepare("UPDATE products SET `$col` = `$col` + :qty WHERE id = :pid");
-                            $upd->execute(['qty' => $qty, 'pid' => $pid]);
-                            break;
-                        } catch (\Throwable $e) {
-                        }
-                    }
-                }
-            }
-            return;
-        } catch (\Throwable $e) {
-        }
+    $stmt = $pdo->prepare('SELECT oi.variant_id, oi.quantity, pv.stock_quantity FROM order_items oi JOIN product_variants pv ON pv.id = oi.variant_id WHERE oi.order_id = :id FOR UPDATE');
+    $stmt->execute(['id' => $orderId]);
+    foreach ($stmt->fetchAll() as $item) {
+        $quantity = (int) $item['quantity'];
+        $previous = (int) $item['stock_quantity'];
+        $pdo->prepare('UPDATE product_variants SET stock_quantity = stock_quantity + :quantity WHERE id = :id')->execute(['quantity' => $quantity, 'id' => $item['variant_id']]);
+        $pdo->prepare('INSERT INTO inventory_logs (variant_id, type, quantity_changed, previous_stock, new_stock, reference_id, created_by) VALUES (:variant, "return", :quantity, :previous, :next, :reference, :user)')->execute(['variant' => $item['variant_id'], 'quantity' => $quantity, 'previous' => $previous, 'next' => $previous + $quantity, 'reference' => $orderId, 'user' => $_SESSION['auth_user_id']]);
     }
 }
 
@@ -357,14 +338,28 @@ if (!$order) {
     send_cancel_json(['success' => false, 'message' => 'Không tìm thấy đơn hàng của bạn.'], 404);
 }
 
+$pdo->beginTransaction();
+$orderLock = $pdo->prepare('SELECT * FROM orders WHERE id = :id AND user_id = :uid FOR UPDATE');
+$orderLock->execute(['id' => $order['id'], 'uid' => $customer['id']]);
+$order = $orderLock->fetch();
+if (!$order) { $pdo->rollBack(); send_cancel_json(['success' => false, 'message' => 'Không tìm thấy đơn hàng.'], 404); }
+$shopLock = $pdo->prepare('SELECT status FROM seller_order_status WHERE order_id = :id FOR UPDATE');
+$shopLock->execute(['id' => $order['id']]);
+foreach ($shopLock->fetchAll(PDO::FETCH_COLUMN) as $shopStatus) {
+    if (in_array($shopStatus, ['shipping', 'delivered', 'completed', 'cancelled'], true)) {
+        $pdo->rollBack();
+        send_cancel_json(['success' => false, 'message' => 'Shop đã xử lý đơn. Vui lòng liên hệ hỗ trợ hủy.'], 409);
+    }
+}
 $currentOrderStatus = strtolower((string) ($order['order_status'] ?? 'pending'));
 $currentPaymentStatus = strtolower((string) ($order['payment_status'] ?? 'unpaid'));
 
 if ($currentOrderStatus === 'cancelled') {
-    send_cancel_json(['success' => false, 'message' => 'Đơn hàng này đã được hủy trước đó.'], 409);
+    $pdo->rollBack(); send_cancel_json(['success' => true, 'message' => 'Đơn hàng đã được hủy.', 'paymentStatus' => $currentPaymentStatus]);
 }
 
 if (in_array($currentOrderStatus, ['shipping', 'delivered', 'completed', 'returned'], true)) {
+    $pdo->rollBack();
     send_cancel_json(['success' => false, 'message' => 'Đơn hàng đã giao hoặc đang vận chuyển, không thể hủy trực tiếp.'], 409);
 }
 
@@ -378,6 +373,12 @@ $nextPaymentStatus = $currentPaymentStatus;
 $isPaid = in_array($currentPaymentStatus, ['paid', 'completed', 'success'], true);
 
 if ($isPaid) {
+    $gatewayStmt = $pdo->prepare('SELECT gateway FROM transactions WHERE order_id = :id ORDER BY id DESC LIMIT 1');
+    $gatewayStmt->execute(['id' => $dbOrderId]);
+    if (strtolower((string) $gatewayStmt->fetchColumn()) !== 'paypal') {
+        $pdo->rollBack();
+        send_cancel_json(['success' => false, 'message' => 'Phương thức này chưa hỗ trợ hoàn tiền tự động. Vui lòng liên hệ hỗ trợ hủy và hoàn tiền.'], 409);
+    }
     $txId = null;
     $txCurrency = 'USD';
     $txAmount = null;
@@ -450,13 +451,10 @@ if ($isPaid) {
         $nextPaymentStatus = 'refunded';
         $refundDebug = "Đã hoàn tiền thành công qua PayPal Sandbox (captureId=" . ($refundRes['captureIdUsed'] ?? $txId) . ").";
     } else {
-        $refundId = 'REF-LOCAL-' . substr(strtoupper(sha1((string) ($txId ?? $dbOrderId) . '|' . time())), 0, 10);
-        $nextPaymentStatus = 'refunded';
-        $refundDebug = "Giao dịch txId=" . ($txId ?: 'NULL') . " là mã mô phỏng hoặc thiếu captureId PayPal thật, chỉ cập nhật trạng thái hoàn tiền nội bộ.";
+        $pdo->rollBack();
+        send_cancel_json(['success' => false, 'message' => 'Thiếu giao dịch hợp lệ để hoàn tiền. Vui lòng liên hệ hỗ trợ.'], 409);
     }
 }
-
-$pdo->beginTransaction();
 
 try {
     $lock = $pdo->prepare('SELECT id, order_status, payment_status FROM orders WHERE id = :id AND user_id = :uid LIMIT 1 FOR UPDATE');
@@ -526,7 +524,7 @@ try {
         'success' => true,
         'message' => $nextPaymentStatus === 'refunded'
             ? ($refundedToPaypal
-                ? 'Hủy đơn thành công và đã gửi lệnh hoàn tiền về PayPal Sandbox!'
+                ? 'Hủy đơn thành công và đã gửi lệnh hoàn tiền về PayPal!'
                 : 'Hủy đơn thành công và đã cập nhật trạng thái hoàn tiền cho đơn hàng!')
             : 'Hủy đơn hàng thành công!',
         'orderId' => $dbOrderId,

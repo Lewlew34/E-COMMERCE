@@ -27,7 +27,7 @@ if ($method === 'GET') {
          LEFT JOIN seller_order_status sos ON sos.order_id = o.id AND sos.seller_id = :seller_id
          LEFT JOIN (SELECT order_id, MAX(payment_method) AS payment_method FROM payments GROUP BY order_id) pay
            ON pay.order_id = o.id
-         WHERE EXISTS (SELECT 1 FROM order_items own_items
+         WHERE (0 = :detail_id OR o.id = :order_id) AND EXISTS (SELECT 1 FROM order_items own_items
                        WHERE own_items.order_id = o.id AND own_items.seller_id = :seller_id_orders)
          ORDER BY o.created_at DESC'
     );
@@ -35,17 +35,20 @@ if ($method === 'GET') {
         'seller_id' => $sellerId,
         'seller_id_total' => $sellerId,
         'seller_id_orders' => $sellerId,
+        'detail_id' => isset($_GET['id']) ? max(1, (int) $_GET['id']) : 0,
+        'order_id' => isset($_GET['id']) ? max(1, (int) $_GET['id']) : 0,
     ]);
 
     $itemsStmt = $pdo->prepare(
         'SELECT oi.id, oi.variant_id, oi.product_name_snapshot, oi.variant_attributes_snapshot,
                 oi.price, oi.quantity, oi.total_price, pv.image
-         FROM order_items oi JOIN product_variants pv ON pv.id = oi.variant_id
+         FROM order_items oi LEFT JOIN product_variants pv ON pv.id = oi.variant_id
          WHERE oi.order_id = :order_id AND oi.seller_id = :seller_id'
     );
 
     $orders = [];
     foreach ($stmt->fetchAll() as $row) {
+        if (isset($_GET['id']) && (int) $row['id'] !== (int) $_GET['id']) { continue; }
         $itemsStmt->execute(['order_id' => (int) $row['id'], 'seller_id' => $sellerId]);
         $address = json_decode((string) $row['shipping_address_snapshot'], true);
 
@@ -85,6 +88,10 @@ if ($method === 'GET') {
         ];
     }
 
+    if (isset($_GET['id'])) {
+        if (!$orders) { json_error('Không tìm thấy đơn hàng của gian hàng.', 404); }
+        json_success($orders[0]);
+    }
     json_success($orders);
 }
 

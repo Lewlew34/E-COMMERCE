@@ -328,7 +328,7 @@ if ($action === 'create' && $method === 'POST') {
 }
 
 // 2. LẤY DANH SÁCH ĐƠN HÀNG CỦA KHÁCH HÀNG (MY ORDERS)
-if ($action === 'list' && $method === 'GET') {
+if (in_array($action, ['list', 'detail'], true) && $method === 'GET') {
     $stmt = $pdo->prepare(
         'SELECT o.id, o.user_id, o.order_code, o.total_amount, o.shipping_fee, o.final_amount,
                 COALESCE(NULLIF(pay.status, ""), o.payment_status) AS payment_status,
@@ -339,10 +339,11 @@ if ($action === 'list' && $method === 'GET') {
          LEFT JOIN payments pay ON pay.id = (
              SELECT p2.id FROM payments p2 WHERE p2.order_id = o.id ORDER BY p2.id DESC LIMIT 1
          )
-         WHERE o.user_id = :user_id
+         WHERE o.user_id = :user_id AND (0 = :detail_id OR o.id = :order_id)
          ORDER BY o.id DESC, o.created_at DESC'
     );
-    $stmt->execute(['user_id' => $userId]);
+    $detailId = $action === 'detail' ? max(1, (int) ($_GET['id'] ?? 0)) : 0;
+    $stmt->execute(['user_id' => $userId, 'detail_id' => $detailId, 'order_id' => $detailId]);
     $orders = [];
 
     $itemStmt = $pdo->prepare(
@@ -354,6 +355,7 @@ if ($action === 'list' && $method === 'GET') {
     );
 
     foreach ($stmt->fetchAll() as $row) {
+        if ($action === 'detail' && (int) $row['id'] !== (int) ($_GET['id'] ?? 0)) { continue; }
         $orderRowId = (int) $row['id'];
         $itemStmt->execute(['order_id' => $orderRowId]);
         $address = json_decode((string) $row['shipping_address_snapshot'], true);
@@ -394,6 +396,13 @@ if ($action === 'list' && $method === 'GET') {
         ];
     }
 
+    if ($action === 'detail') {
+        if (!$orders) { json_error('Không tìm thấy đơn hàng của bạn.', 404); }
+        $shipments = $pdo->prepare('SELECT sos.status, sos.tracking_number AS trackingNumber, u.shop_name AS shopName FROM seller_order_status sos LEFT JOIN users u ON u.id = sos.seller_id WHERE sos.order_id = :id');
+        $shipments->execute(['id' => $orders[0]['id']]);
+        $orders[0]['shipments'] = $shipments->fetchAll();
+        json_success($orders[0]);
+    }
     json_success($orders);
 }
 
