@@ -290,3 +290,74 @@ php Backend/scripts/create_admin.php admin@lhktech.vn "Quản Trị Viên LHK"
 - Truy cập đường dẫn `/seller/register`.
 - Nhập thông tin gian hàng (Tên shop, hotline, địa chỉ kho).
 - Sau khi gửi đơn đăng ký, đăng nhập tài khoản **Admin** vào mục **Duyệt Gian Hàng (`/admin/sellers`)** để bấm **Phê Duyệt** kích hoạt gian hàng đi vào hoạt động.
+
+---
+
+## CI/CD và triển khai lên Alwaysdata
+
+Workflow được cấu hình trong [`.github/workflows/alwaysdata.yml`](.github/workflows/alwaysdata.yml). Các thay đổi được triển khai tự động từ nhánh `main` khi biến `ALWAYSDATA_DEPLOY_ENABLED` có giá trị chuỗi `true` và các bước kiểm tra trước deploy thành công.
+
+### Điều kiện chạy workflow
+
+| Thao tác trên GitHub | Chạy CI | Deploy lên Alwaysdata |
+|---|---|---|
+| Push hoặc merge code vào `main` | Có | Có khi bật biến deploy |
+| Mở hoặc cập nhật pull request có nhánh đích `main` | Có | Bỏ qua bước deploy |
+| Push lên nhánh khác và chưa có pull request vào `main` | Bỏ qua | Bỏ qua |
+| Chạy thủ công bằng **Actions → CI/CD Alwaysdata → Run workflow** | Có | Chỉ thực hiện khi chọn `main` và bật biến deploy |
+
+Khi push lên nhánh đang có pull request vào `main`, GitHub chạy lại CI cho pull request đó. Thành viên có thể làm việc trên nhánh riêng, mở pull request vào `main`, kiểm tra kết quả CI rồi merge để cập nhật website.
+
+### Các bước kiểm tra và phát hành
+
+1. Checkout mã nguồn và thiết lập Node.js 22.
+2. Kiểm tra biến build frontend, cài dependencies bằng `npm ci` theo `Frontend/package-lock.json`.
+3. Chạy `npm run lint` và `npm run build` trong thư mục `Frontend`.
+4. Thiết lập PHP 8.3 và kiểm tra cú pháp các file PHP trong `Backend` bằng `php -l`.
+5. Khi đủ điều kiện deploy, xác thực cấu hình Alwaysdata và kết nối SSH bằng private key cùng host key đã cấu hình.
+6. Đồng bộ `Frontend/dist` vào thư mục website, đồng bộ `Backend` vào thư mục backend trên server.
+7. Kiểm tra HTTP của trang chủ và API `common/products.php` sau deploy.
+
+Kết quả CI cho biết mã nguồn vượt qua lint, build và kiểm tra cú pháp. Việc nghiệm thu thanh toán, địa chỉ, đơn hàng, chat và các chức năng khác vẫn cần kiểm thử nghiệp vụ riêng. Bước kiểm tra sau deploy hiện xét khả năng truy cập HTTP của hai URL trên.
+
+### Cấu hình GitHub Actions
+
+Trong repository GitHub, mở **Settings → Secrets and variables → Actions** để cấu hình các giá trị sau.
+
+| Repository variable | Mục đích |
+|---|---|
+| `VITE_API_URL` | URL gốc API của môi trường deploy, kết thúc bằng `/Backend/api` |
+| `VITE_PAYPAL_CLIENT_ID` | Client ID công khai dùng cho PayPal phía frontend |
+| `ALWAYSDATA_DEPLOY_ENABLED` | Đặt `true` để bật các bước deploy trên `main` |
+| `ALWAYSDATA_HOST` | Host SSH của Alwaysdata |
+| `ALWAYSDATA_USER` | Tên tài khoản SSH |
+| `ALWAYSDATA_ROOT_DIR` | Đường dẫn thư mục gốc website trên server |
+| `ALWAYSDATA_KNOWN_HOSTS` | Bản ghi host key SSH đã được xác minh của server |
+
+Thêm repository secret `ALWAYSDATA_SSH_PRIVATE_KEY` chứa private key cho tài khoản triển khai. Cấu hình hiện dùng SSH qua cổng 22 và bật `StrictHostKeyChecking`.
+
+Các biến `VITE_*` được đưa vào frontend lúc build và có thể được đọc từ trình duyệt. Giữ thông tin kết nối database, PayPal secret, SMTP và các khóa backend trong cấu hình môi trường trên server. Workflow yêu cầu cả `VITE_API_URL` và `VITE_PAYPAL_CLIENT_ID` để chạy build, kể cả khi tắt deploy.
+
+### Dữ liệu và cấu hình trên server
+
+Quá trình đồng bộ giữ lại `.env` tại thư mục gốc website, `.env` trong `Backend`, thư mục `.well-known` và dữ liệu trong `Backend/storage`. File kiểm soát truy cập `Backend/storage/chat/.htaccess` được đồng bộ riêng. Các file mã nguồn khác trong phạm vi đồng bộ có thể bị xóa trên server khi đã bị xóa khỏi bản phát hành.
+
+`Frontend/public/.htaccess` được Vite chép vào `Frontend/dist` và đưa lên thư mục gốc website khi deploy. File này phục vụ SPA routing, metadata sản phẩm cho crawler và cấu hình cache. Quy tắc cache của `index.html` yêu cầu trình duyệt kiểm tra lại tài nguyên với server để nhận bản frontend mới.
+
+### Cập nhật database
+
+Workflow hiện triển khai frontend và backend. Migration và script SQL được thực thi riêng trong phpMyAdmin hoặc bằng công cụ quản trị database.
+
+1. Sao lưu và chọn đúng database cần cập nhật.
+2. Mở tab **SQL**, dán toàn bộ nội dung script hoặc dùng chức năng **Import**.
+3. Chạy theo thứ tự phụ thuộc của script và kiểm tra kết quả trước khi tiếp tục.
+4. Kiểm tra lại dữ liệu qua API và giao diện sau khi hoàn tất.
+
+Thay đổi bằng SQL có hiệu lực trên database đã chọn ngay khi transaction được commit. Commit/push một file SQL giúp lưu và chia sẻ script trong Git. Muốn áp dụng dữ liệu trong file đó, cần thực thi script trên database tương ứng.
+
+### Theo dõi sau khi cập nhật
+
+- Mở tab **Actions**, chọn lần chạy tương ứng với commit để xem kết quả CI và deploy.
+- Kiểm tra trang chủ, URL sản phẩm trực tiếp và API trên Alwaysdata sau khi workflow thành công.
+- Nếu dữ liệu hiển thị khác dự kiến, đối chiếu số bản ghi, trạng thái sản phẩm, trạng thái seller và cấu hình database của backend.
+- Nếu giao diện còn hiển thị bản cũ, thử **Ctrl + F5** hoặc cửa sổ ẩn danh và đối chiếu phiên bản đã deploy.
