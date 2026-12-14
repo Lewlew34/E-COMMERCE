@@ -15,14 +15,14 @@ import {
   Square,
   RotateCcw
 } from 'lucide-react';
-import { customerOrderApi, notifyUnauthorizedResponse } from '../../../../api';
+import { API_BASE_URL, customerOrderApi, notifyUnauthorizedResponse } from '../../../../api';
 import type { Order, OrderStatus } from '../../../../types/ecommerce.types';
 import { formatCurrencyVN } from '../../../../utils/format';
 import { useToast } from '../../../../contexts/ToastContext';
 
 const CANCELLED_CODES_STORAGE_KEY = 'cancelled_vnpay_order_codes';
-const CUSTOMER_ORDERS_API_BASE = 'http://localhost/TechMart/Backend/api/customer';
-const CANCEL_ORDER_API_URL = 'http://localhost/TechMart/Backend/api/cancel_order.php';
+const CUSTOMER_ORDERS_API_BASE = API_BASE_URL + '/customer';
+const CANCEL_ORDER_API_URL = API_BASE_URL + '/cancel_order.php';
 
 type PaymentState = 'paid' | 'pending' | 'failed' | 'refunded';
 
@@ -315,6 +315,7 @@ export const CustomerOrdersPage: React.FC = () => {
   const [orders, setOrders] = useState<DisplayOrder[]>([]);
   const [selectedFilter, setSelectedFilter] = useState<string>('ALL');
   const [loading, setLoading] = useState<boolean>(true);
+  const [cancelTarget, setCancelTarget] = useState<DisplayOrder | null>(null);
   const [cancellingId, setCancellingId] = useState<number | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
@@ -468,14 +469,7 @@ export const CustomerOrdersPage: React.FC = () => {
     if (cancellingId === orderNumId) return;
 
     const isPaid = String(order.paymentStatus || '').toLowerCase() === 'paid';
-    const confirmText = isPaid
-      ? `Hủy đơn hàng ${order.orderCode} và thực hiện hoàn tiền về tài khoản thanh toán?`
-      : `Bạn có chắc muốn hủy đơn hàng ${order.orderCode}?`;
-
-    if (!window.confirm(confirmText)) {
-      return;
-    }
-
+    setCancelTarget(null);
     setCancellingId(orderNumId);
     try {
       const res = await fetch(CANCEL_ORDER_API_URL, {
@@ -510,7 +504,7 @@ export const CustomerOrdersPage: React.FC = () => {
         )
       );
 
-      showToast(data?.message || 'Đã hủy đơn hàng và xử lý hoàn tiền!', 'info');
+      showToast(data?.message || 'Đã hủy đơn hàng.', 'info');
       await fetchOrders();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Lỗi khi hủy đơn hàng.', 'error');
@@ -714,6 +708,18 @@ export const CustomerOrdersPage: React.FC = () => {
 
   return (
     <div className="max-w-6xl mx-auto px-4 py-8 space-y-6">
+      {cancelTarget && (
+        <div className="fixed inset-0 z-[100] bg-slate-950/40 flex items-center justify-center p-4" onKeyDown={event => { if (event.key === 'Escape') setCancelTarget(null); }}>
+          <section role="dialog" aria-modal="true" aria-labelledby="cancel-title" className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
+            <h2 id="cancel-title" className="text-lg font-bold">Hủy đơn {cancelTarget.orderCode}?</h2>
+            <p className="my-4 text-sm text-slate-600">{String(cancelTarget.paymentStatus).toLowerCase() === 'paid' ? 'Hệ thống sẽ kiểm tra khả năng hủy và hoàn tiền theo phương thức thanh toán.' : 'Đơn hàng sẽ được hủy và sản phẩm được hoàn lại kho.'}</p>
+            <div className="flex justify-end gap-3">
+              <button autoFocus className="rounded-lg border px-4 py-2" onClick={() => setCancelTarget(null)}>Giữ đơn</button>
+              <button className="rounded-lg bg-red-600 px-4 py-2 text-white" onClick={() => void handleCancelOrder(cancelTarget)}>Xác nhận hủy</button>
+            </div>
+          </section>
+        </div>
+      )}
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
@@ -890,11 +896,12 @@ export const CustomerOrdersPage: React.FC = () => {
                       </span>
                     </div>
 
+                    <Link to={`/customer/orders/${order.id}`} className="px-3 py-1.5 rounded-lg border border-blue-200 text-blue-700 hover:bg-blue-50 text-[11px] font-bold">Xem chi tiết</Link>
                     {showCancel && (
                       <button
                         type="button"
                         disabled={isCancelling || deletingId === orderNumId || bulkDeleting}
-                        onClick={() => handleCancelOrder(order)}
+                        onClick={() => setCancelTarget(order)}
                         className="px-3 py-1.5 rounded-lg border border-amber-200 text-amber-700 hover:bg-amber-50 disabled:opacity-50 text-[11px] font-bold cursor-pointer"
                       >
                         {isCancelling ? 'Đang hủy...' : 'Hủy đơn'}

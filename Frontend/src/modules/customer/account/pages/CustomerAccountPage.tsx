@@ -1,3 +1,4 @@
+import { DefaultAddressForm } from './DefaultAddressForm';
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowLeft, CalendarDays, Mail, MapPin, Phone, ShieldCheck, UserRound } from 'lucide-react';
@@ -64,6 +65,7 @@ export const CustomerAccountPage: React.FC = () => {
           ))}
         </div>
       </section>
+      {user.role === 'customer' && <DefaultAddressForm key={user.id} name={user.name || user.full_name || ''} phone={user.phone || ''} />}
     </main>
   );
 };

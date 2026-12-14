@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import React, { useEffect, useState } from 'react';
 import {
   ShoppingBag,
@@ -372,14 +373,7 @@ export const SellerOrdersPage: React.FC = () => {
 
                   <td className="py-3.5 pl-4 text-right">
                     <div className="flex items-center justify-end gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setSelectedOrder(order)}
-                        className="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-600 transition-colors cursor-pointer"
-                        title="Xem chi tiết"
-                      >
-                        <Eye className="w-3.5 h-3.5" />
-                      </button>
+                      <Link to={`/seller/orders/${order.id}`} className="inline-flex items-center gap-1 rounded-lg border border-blue-200 px-2 py-1.5 text-blue-700 hover:bg-blue-50"><Eye className="w-3.5 h-3.5" /> Xem chi tiết</Link>
 
                       {order.orderStatus === 'pending' && (
                         <button

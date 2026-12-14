@@ -1,6 +1,5 @@
 import React from 'react';
 import { Outlet } from 'react-router-dom';
-import { ShieldCheck, Zap, Laptop } from 'lucide-react';
 
 export const AuthLayout: React.FC = () => {
   return (
@@ -23,14 +22,6 @@ export const AuthLayout: React.FC = () => {
         <Outlet />
       </div>
 
-      {/* Footer features */}
-      <div className="mt-8 z-10 flex items-center justify-center gap-6 text-xs text-slate-400">
-        <span className="flex items-center gap-1.5"><ShieldCheck className="w-4 h-4 text-emerald-400" /> Bảo mật thông tin</span>
-        <span>•</span>
-        <span className="flex items-center gap-1.5"><Zap className="w-4 h-4 text-amber-400" /> Trải nghiệm mượt mà</span>
-        <span>•</span>
-        <span className="flex items-center gap-1.5"><Laptop className="w-4 h-4 text-blue-400" /> Hệ sinh thái công nghệ</span>
-      </div>
     </div>
   );
 };

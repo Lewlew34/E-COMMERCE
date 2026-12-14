@@ -1,3 +1,4 @@
+import { customerAddressApi } from '../../../../api/customer/customerAddressApi';
 import React, { useState, useEffect, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { LocationPickerModal, type LocationResult } from '../../../../components/map/LocationPickerModal';
@@ -211,6 +212,11 @@ export function CheckoutPage() {
     const [showMapModal, setShowMapModal] = useState(false);
     const [selectedMapLocation, setSelectedMapLocation] = useState<LocationResult | null>(null);
 
+    const addressEdited = useRef(false);
+    const [usingDefaultAddress, setUsingDefaultAddress] = useState(false);
+    const [saveAsDefault, setSaveAsDefault] = useState(false);
+    const [addressLoadError, setAddressLoadError] = useState('');
+    const markAddressEdited = () => { addressEdited.current = true; setUsingDefaultAddress(false); };
     const [shippingInfo, setShippingInfo] = useState<ShippingInfo>({
         fullName: '',
         phone: '',
@@ -221,61 +227,59 @@ export function CheckoutPage() {
     });
 
     useEffect(() => {
-        try {
-            if (user) {
-                const userData: any = user;
-                const rawCity = userData.city || userData.province || 'TP. Hồ Chí Minh';
-                const resolvedCity = LOCATION_DATA[rawCity] ? rawCity : 'TP. Hồ Chí Minh';
-                const availableDistricts = LOCATION_DATA[resolvedCity];
-                const rawDistrict = userData.district || 'Quận 1';
-                const resolvedDistrict = availableDistricts.includes(rawDistrict)
-                    ? rawDistrict
-                    : availableDistricts[0];
-
-                const rawPhone = String(userData.phone || userData.phoneNumber || userData.tel || '');
-                const digitsOnlyPhone = rawPhone.replace(/\D/g, '').slice(0, 11);
-
-                setShippingInfo(prev => ({
-                    ...prev,
-                    fullName: userData.fullName || userData.name || userData.username || '',
-                    phone: digitsOnlyPhone,
-                    city: resolvedCity,
-                    district: resolvedDistrict,
-                    ward: userData.ward || '',
-                    address: userData.address || userData.shippingAddress || userData.street || ''
-                }));
-            }
-        } catch (error) {
-            console.error('Lỗi đọc dữ liệu:', error);
+        let active = true;
+        addressEdited.current = false;
+        setUsingDefaultAddress(false);
+        setSaveAsDefault(false);
+        setAddressLoadError('');
+        setSelectedMapLocation(null);
+        setShippingInfo({ fullName: user?.name || user?.full_name || '', phone: user?.phone || '', city: '', district: '', ward: '', address: '' });
+        if (user?.role === 'customer') {
+            customerAddressApi.getAddresses().then(addresses => {
+                if (!active || addressEdited.current) return;
+                const address = addresses.find(item => item.isDefault);
+                if (!address) return;
+                setShippingInfo({ fullName: address.recipientName, phone: address.phone, city: address.city, district: address.district || '', ward: address.ward || '', address: address.addressLine });
+                setUsingDefaultAddress(true);
+            }).catch(reason => {
+                if (active) setAddressLoadError(reason instanceof Error ? reason.message : 'Không thể tải địa chỉ mặc định. Bạn có thể nhập địa chỉ nhận hàng.');
+            });
         }
-    }, [user]);
+        return () => { active = false; };
+    }, [user?.id]);
 
     const handlePhoneChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+        markAddressEdited();
         const onlyDigits = e.target.value.replace(/\D/g, '').slice(0, 11);
         setShippingInfo(prev => ({ ...prev, phone: onlyDigits }));
     };
 
     const handleCityChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
+        markAddressEdited();
         const selectedCity = e.target.value;
         const districts = LOCATION_DATA[selectedCity] || [];
         setSelectedMapLocation(null);
         setShippingInfo(prev => ({
             ...prev,
             city: selectedCity,
-            district: districts[0] || ''
+            district: districts[0] || '',
+            ward: ''
         }));
     };
 
     const handleDistrictChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
+        markAddressEdited();
         setSelectedMapLocation(null);
         setShippingInfo(prev => ({
             ...prev,
-            district: e.target.value
+            district: e.target.value,
+            ward: ''
         }));
     };
 
     const handleMapLocationSelect = (loc: LocationResult) => {
         setSelectedMapLocation(loc);
+        markAddressEdited();
         setShippingInfo(prev => ({
             ...prev,
             city: loc.city || prev.city,
@@ -450,7 +454,7 @@ export function CheckoutPage() {
             return false;
         }
 
-        if (!shippingInfo.fullName.trim() || !shippingInfo.phone.trim() || !shippingInfo.address.trim()) {
+        if (!shippingInfo.fullName.trim() || !shippingInfo.phone.trim() || !shippingInfo.address.trim() || !shippingInfo.city.trim() || !shippingInfo.district.trim()) {
             alert('Vui lòng nhập đầy đủ thông tin nhận hàng!');
             return false;
         }
@@ -478,9 +482,10 @@ export function CheckoutPage() {
         setLoading(true);
 
         try {
-            const headers: Record<string, string> = {
-                'Content-Type': 'application/json'
-            };
+            if (saveAsDefault && user?.role === 'customer') {
+                await customerAddressApi.saveDefaultAddress({ recipientName: shippingInfo.fullName.trim(), phone: shippingInfo.phone.trim(), city: shippingInfo.city.trim(), district: shippingInfo.district.trim(), ward: shippingInfo.ward.trim(), addressLine: shippingInfo.address.trim() });
+            }
+            const headers: Record<string, string> = { 'Content-Type': 'application/json' };
 
             const backendPaymentMethod =
                 paymentMethod === 'vnpay'
@@ -709,6 +714,8 @@ export function CheckoutPage() {
                                 </button>
                             </div>
 
+                            {usingDefaultAddress && <p role="status" style={{ color: '#1d4ed8', marginBottom: 12 }}>Đang dùng địa chỉ mặc định</p>}
+                            {addressLoadError && <p role="alert" style={{ color: '#b45309', marginBottom: 12 }}>Không tải được địa chỉ mặc định. Bạn có thể nhập địa chỉ nhận hàng. {addressLoadError}</p>}
                             {selectedMapLocation && (
                                 <div style={{
                                     marginBottom: '16px',
@@ -755,7 +762,7 @@ export function CheckoutPage() {
                                             value={shippingInfo.fullName}
                                             onFocus={() => setFocusedField('fullName')}
                                             onBlur={() => setFocusedField(null)}
-                                            onChange={e => setShippingInfo({ ...shippingInfo, fullName: e.target.value })}
+                                            onChange={e => { markAddressEdited(); setShippingInfo({ ...shippingInfo, fullName: e.target.value }); }}
                                             placeholder="Nhập họ tên người nhận"
                                             required
                                             style={getDynamicInputStyle('fullName')}
@@ -791,6 +798,7 @@ export function CheckoutPage() {
                                             required
                                             style={getDynamicSelectStyle('city')}
                                         >
+                                            <option value="">Chọn tỉnh / thành phố</option>
                                             {cityOptions.map(cityName => (
                                                 <option key={cityName} value={cityName}>
                                                     {cityName}
@@ -809,6 +817,7 @@ export function CheckoutPage() {
                                             required
                                             style={getDynamicSelectStyle('district')}
                                         >
+                                            <option value="">Chọn quận / huyện</option>
                                             {districtOptions.map(districtName => (
                                                 <option key={districtName} value={districtName}>
                                                     {districtName}
@@ -819,6 +828,10 @@ export function CheckoutPage() {
                                 </div>
 
                                 <label style={labelStyle}>
+                                    <span>Phường / Xã</span>
+                                    <input type="text" value={shippingInfo.ward} style={getDynamicInputStyle('ward')} onChange={event => { markAddressEdited(); setSelectedMapLocation(null); setShippingInfo(previous => ({ ...previous, ward: event.target.value })); }} />
+                                </label>
+                                <label style={labelStyle}>
                                     <span>Địa chỉ cụ thể <span style={{ color: '#ef4444' }}>*</span></span>
                                     <input
                                         type="text"
@@ -827,6 +840,7 @@ export function CheckoutPage() {
                                         onBlur={() => setFocusedField(null)}
                                         onChange={e => {
                                             setSelectedMapLocation(null);
+                                            markAddressEdited();
                                             setShippingInfo({ ...shippingInfo, address: e.target.value });
                                         }}
                                         placeholder="Số nhà, tên đường, tòa nhà..."
@@ -837,6 +851,7 @@ export function CheckoutPage() {
                             </div>
                         </div>
 
+                        {user?.role === 'customer' && <label style={{ display: 'flex', gap: 8, marginBottom: 20, alignItems: 'center' }}><input type="checkbox" checked={saveAsDefault} onChange={event => setSaveAsDefault(event.target.checked)} />Lưu địa chỉ này làm mặc định</label>}
                         <div style={cardStyle}>
                             <h4 style={cardTitleStyle}>
                                 <span>💳</span>

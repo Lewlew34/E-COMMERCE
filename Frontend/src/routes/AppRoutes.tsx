@@ -1,3 +1,4 @@
+import { OrderDetailPage } from '../modules/customer/orders/pages/OrderDetailPage';
 import React from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { ProtectedRoute } from './ProtectedRoute';
@@ -75,6 +76,7 @@ export const AppRoutes: React.FC = () => {
           <Route path="order-failed" element={<OrderFailedPage />} />
           <Route path="order-history" element={<CustomerOrdersPage />} />
 
+          <Route path="customer/orders/:id" element={<OrderDetailPage />} />
           <Route path="customer/orders" element={<CustomerOrdersPage />} />
           <Route path="wishlist" element={<WishlistPage />} />
           <Route element={<ProtectedRoute allowedRoles={['customer']} />}>
@@ -105,6 +107,7 @@ export const AppRoutes: React.FC = () => {
           <Route path="dashboard" element={<SellerDashboardPage />} />
           <Route path="products" element={<SellerProductsPage />} />
           <Route path="orders" element={<SellerOrdersPage />} />
+          <Route path="orders/:id" element={<OrderDetailPage seller />} />
           <Route path="messages" element={<ChatInboxPage />} />
           <Route path="analytics" element={<SellerAnalyticsPage />} />
           <Route path="*" element={<Navigate to="/seller/dashboard" replace />} />

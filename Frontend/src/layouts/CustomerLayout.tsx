@@ -40,6 +40,9 @@ export const CustomerLayout: React.FC = () => {
   const [showUserMenu, setShowUserMenu] = useState(false);
   const navigate = useNavigate();
   const location = useLocation();
+  const selectedCategory = new URLSearchParams(location.search).get('cat');
+  const navClass = (active: boolean) => 'flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-2 transition-colors focus-visible:outline-2 focus-visible:outline-blue-600 ' + (active ? 'bg-blue-100 text-blue-700 font-bold shadow-sm' : 'hover:bg-blue-50 hover:text-blue-700');
+
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
@@ -281,14 +284,7 @@ export const CustomerLayout: React.FC = () => {
                         <span>Liên hệ shop</span>
                       </Link>
                     )}
-                    <Link
-                      to="/wishlist"
-                      onClick={() => setShowUserMenu(false)}
-                      className="flex items-center gap-2 px-4 py-2 hover:bg-slate-50 text-slate-700"
-                    >
-                      <Heart className="w-4 h-4 text-red-500" />
-                      <span>Sản phẩm yêu thích</span>
-                    </Link>
+                    
                     <div className="border-t border-slate-100 my-1" />
                     <button
                       type="button"
@@ -332,22 +328,22 @@ export const CustomerLayout: React.FC = () => {
         </div>
 
         {/* Secondary Category Nav */}
-        <div className="border-t border-slate-100 bg-slate-50/70 hidden sm:block">
+        <div className="border-t border-slate-100 bg-slate-50/70 ">
           <div className="max-w-7xl mx-auto px-4 flex items-center gap-6 text-xs font-semibold text-slate-600 py-2.5 overflow-x-auto">
-            <Link to="/catalog" className="flex items-center gap-1.5 text-blue-600 hover:text-blue-700">
+            <Link to="/catalog" aria-current={(location.pathname === '/catalog' && !selectedCategory) ? 'page' : undefined} className={navClass(location.pathname === '/catalog' && !selectedCategory)}>
               <Layers className="w-4 h-4" /> Tất cả danh mục
             </Link>
-            <Link to="/catalog?cat=laptop" className="flex items-center gap-1.5 hover:text-blue-600">
+            <Link to="/catalog?cat=laptop" aria-current={(location.pathname === '/catalog' && selectedCategory === 'laptop') ? 'page' : undefined} className={navClass(location.pathname === '/catalog' && selectedCategory === 'laptop')}>
               <Laptop className="w-4 h-4" /> Laptop & MacBook
             </Link>
-            <Link to="/catalog?cat=phone" className="flex items-center gap-1.5 hover:text-blue-600">
+            <Link to="/catalog?cat=phone" aria-current={(location.pathname === '/catalog' && selectedCategory === 'phone') ? 'page' : undefined} className={navClass(location.pathname === '/catalog' && selectedCategory === 'phone')}>
               <Smartphone className="w-4 h-4" /> Điện thoại & Tablet
             </Link>
-            <Link to="/catalog?cat=pc-component" className="flex items-center gap-1.5 hover:text-blue-600">
+            <Link to="/catalog?cat=pc-component" aria-current={(location.pathname === '/catalog' && selectedCategory === 'pc-component') ? 'page' : undefined} className={navClass(location.pathname === '/catalog' && selectedCategory === 'pc-component')}>
               <Cpu className="w-4 h-4" /> Linh kiện PC & VGA
             </Link>
             {user && (
-              <Link to="/order-history" className="flex items-center gap-1.5 hover:text-blue-600 text-slate-700">
+              <Link to="/order-history" aria-current={(location.pathname === '/order-history' || location.pathname.startsWith('/customer/orders')) ? 'page' : undefined} className={navClass(location.pathname === '/order-history' || location.pathname.startsWith('/customer/orders'))}>
                 <History className="w-4 h-4 text-blue-600" /> Lịch sử đơn hàng
               </Link>
             )}
