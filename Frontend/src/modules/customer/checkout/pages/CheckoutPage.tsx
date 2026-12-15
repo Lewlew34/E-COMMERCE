@@ -28,6 +28,8 @@ interface CreatedOrderContext {
     finalAmount: number;
     orderData: any;
 }
+interface CouponOption { code: string; shopName?: string; discount: number; reason: string | null; usable: boolean; discountType: string; discountValue: number; minSubtotal: number; }
+interface CouponQuote { subtotal: number; shippingFee: number; coupons: CouponOption[]; selected?: CouponOption | null; }
 
 declare global {
     interface Window {
@@ -203,6 +205,11 @@ export function CheckoutPage() {
         quantity: item.quantity
     }));
     const [paymentMethod, setPaymentMethod] = useState<'cod' | 'vnpay' | 'paypal'>('cod');
+    const [couponCode, setCouponCode] = useState('');
+    const [couponInput, setCouponInput] = useState('');
+    const [couponQuote, setCouponQuote] = useState<CouponQuote | null>(null);
+    const [couponError, setCouponError] = useState('');
+    const [showCoupons, setShowCoupons] = useState(false);
     const [loading, setLoading] = useState(false);
     const [verifyingPaypal, setVerifyingPaypal] = useState(false);
     const [paypalSdkFallback, setPaypalSdkFallback] = useState(false);
@@ -293,6 +300,24 @@ export function CheckoutPage() {
         (sum, item) => sum + Number(item.price) * Number(item.quantity),
         0
     );
+    const couponItemsKey = JSON.stringify(checkoutItems.map(item => [item.variantId, item.quantity]));
+    useEffect(() => {
+        if (!checkoutItems.length || checkoutItems.some(item => !item.variantId)) return;
+        let active = true;
+        fetch(`${API_BASE}/customer/coupons.php`, {
+            method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ items: checkoutItems.map(item => ({ variantId: item.variantId, quantity: item.quantity })), couponCode })
+        }).then(async res => {
+            const body = await res.json();
+            if (!res.ok) throw new Error(body.message || 'Không thể kiểm tra mã giảm giá.');
+            if (active) { setCouponQuote(body.data); setCouponError(''); }
+        }).catch(error => { if (active) { setCouponQuote(null); setCouponError(error.message); } });
+        return () => { active = false; };
+    }, [couponItemsKey, couponCode]);
+    const selectedCoupon = couponQuote?.selected;
+    const displayedSubtotal = couponQuote?.subtotal ?? totalAmount;
+    const displayedShipping = couponQuote?.shippingFee ?? (totalAmount >= 500000 ? 0 : 30000);
+    const displayedDiscount = selectedCoupon?.usable ? selectedCoupon.discount : 0;
 
     const saveLocalOrderSnapshot = (orderRecord: any) => {
         try {
@@ -512,7 +537,8 @@ export function CheckoutPage() {
                         city: shippingInfo.city.trim(),
                         ...(selectedMapLocation ? { lat: selectedMapLocation.lat, lng: selectedMapLocation.lng } : {})
                     },
-                    paymentMethod: backendPaymentMethod
+                    paymentMethod: backendPaymentMethod,
+                    couponCode
                 })
             });
             notifyUnauthorizedResponse(createRes);
@@ -608,7 +634,7 @@ export function CheckoutPage() {
 
     const cityOptions = [...new Set([...CITY_LIST, shippingInfo.city].filter(Boolean))];
     const districtOptions = [...new Set([...(LOCATION_DATA[shippingInfo.city] || []), shippingInfo.district].filter(Boolean))];
-    const isSubmitDisabled = loading || verifyingPaypal || checkoutItems.length === 0;
+    const isSubmitDisabled = loading || verifyingPaypal || checkoutItems.length === 0 || (couponCode !== '' && (!couponQuote || !selectedCoupon?.usable));
 
     const getDynamicInputStyle = (fieldKey: string): React.CSSProperties => ({
         ...inputStyle,
@@ -1081,14 +1107,33 @@ export function CheckoutPage() {
                                 flexDirection: 'column',
                                 gap: '10px'
                             }}>
+                                <div>
+                                    <strong>Mã giảm giá</strong>
+                                    <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
+                                        <input aria-label="Mã giảm giá" value={couponInput} onFocus={() => setShowCoupons(true)} onChange={e => setCouponInput(e.target.value.toUpperCase())} placeholder="Nhập mã hoặc chọn bên dưới" style={{ flex: 1, minWidth: 0, padding: 9, border: '1px solid #cbd5e1', borderRadius: 8 }} />
+                                        <button type="button" onClick={() => { setCouponCode(couponInput.trim()); setShowCoupons(false); }} style={{ padding: '8px 12px', background: '#2563eb', color: 'white', borderRadius: 8 }}>Áp dụng</button>
+                                    </div>
+                                    {couponCode && <button type="button" onClick={() => { setCouponCode(''); setCouponInput(''); }} style={{ color: '#2563eb', marginTop: 6 }}>Bỏ mã {couponCode}</button>}
+                                    {couponError && <p style={{ color: '#dc2626' }}>{couponError}</p>}
+                                    {selectedCoupon?.reason && <p style={{ color: '#dc2626' }}>{selectedCoupon.reason}</p>}
+                                    {showCoupons && <div style={{ maxHeight: 190, overflowY: 'auto', marginTop: 8 }}>
+                                        {couponQuote?.coupons.length === 0 && <p>Hiện chưa có mã giảm giá.</p>}
+                                        {couponQuote?.coupons.map(coupon => <button key={coupon.code} type="button" onClick={() => { if (coupon.usable) { setCouponCode(coupon.code); setCouponInput(coupon.code); setShowCoupons(false); } }} disabled={!coupon.usable} style={{ display: 'block', width: '100%', padding: 8, textAlign: 'left', border: '1px solid #e2e8f0', borderRadius: 8, marginBottom: 5, opacity: coupon.usable ? 1 : 0.65 }}>
+                                            <strong>{coupon.code}</strong> · {coupon.shopName || 'Toàn sàn'} · {coupon.discountType === 'percent' ? `${coupon.discountValue}%` : `${Number(coupon.discountValue).toLocaleString('vi-VN')} đ`}
+                                            <small style={{ display: 'block' }}>{coupon.usable ? `Giảm ${Number(coupon.discount).toLocaleString('vi-VN')} đ` : coupon.reason}</small>
+                                        </button>)}
+                                    </div>}
+                                </div>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px', color: '#64748b' }}>
                                     <span>Tạm tính ({checkoutItems.reduce((s, i) => s + i.quantity, 0)} sản phẩm)</span>
-                                    <span>{totalAmount.toLocaleString('vi-VN')} đ</span>
+                                    <span>{displayedSubtotal.toLocaleString('vi-VN')} đ</span>
                                 </div>
+                                <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Phí vận chuyển</span><span>{displayedShipping.toLocaleString('vi-VN')} đ</span></div>
+                                {displayedDiscount > 0 && <div style={{ display: 'flex', justifyContent: 'space-between', color: '#16a34a' }}><span>Giảm giá</span><span>-{displayedDiscount.toLocaleString('vi-VN')} đ</span></div>}
                                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', paddingTop: '6px' }}>
                                     <strong style={{ fontSize: '15px', color: '#0f172a' }}>Tổng thanh toán:</strong>
                                     <strong style={{ color: '#e11d48', fontSize: '21px', fontWeight: 800 }}>
-                                        {totalAmount.toLocaleString('vi-VN')} đ
+                                        {(displayedSubtotal + displayedShipping - displayedDiscount).toLocaleString('vi-VN')} đ
                                     </strong>
                                 </div>
                             </div>

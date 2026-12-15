@@ -8,6 +8,7 @@ import {
   PlusCircle, 
   Store,
   MessageCircle
+  , Tags
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
@@ -34,6 +35,7 @@ export const SellerLayout: React.FC = () => {
     { name: 'Tổng quan Shop', path: '/seller/dashboard', icon: LayoutDashboard },
     { name: 'Quản lý Sản phẩm & Kho', path: '/seller/products', icon: Package },
     { name: 'Xử lý Đơn hàng', path: '/seller/orders', icon: ShoppingBag },
+    { name: 'Voucher của shop', path: '/seller/vouchers', icon: Tags },
     { name: 'Tin nhắn khách hàng', path: '/seller/messages', icon: MessageCircle },
     { name: 'Doanh thu & Phân tích', path: '/seller/analytics', icon: TrendingUp },
   ];

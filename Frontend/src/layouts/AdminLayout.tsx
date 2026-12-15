@@ -26,6 +26,7 @@ export const AdminLayout: React.FC = () => {
     { name: 'Duyệt Gian hàng (Sellers)', path: '/admin/sellers', icon: Store },
     { name: 'Duyệt sản phẩm', path: '/admin/products', icon: PackageCheck },
     { name: 'Danh mục & Thông số (Specs)', path: '/admin/categories', icon: Tags },
+    { name: 'Quản lý voucher', path: '/admin/vouchers', icon: Tags },
     { name: 'Báo cáo Doanh thu sàn', path: '/admin/reports', icon: BarChart3 },
     { name: 'Cài đặt hệ thống', path: '/admin/settings', icon: Settings },
   ];

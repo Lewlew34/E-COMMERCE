@@ -6,6 +6,7 @@ require_once dirname(__DIR__, 2) . '/config/database.php';
 require_once dirname(__DIR__, 2) . '/core/response.php';
 require_once dirname(__DIR__, 2) . '/core/auth_guard.php';
 require_once dirname(__DIR__, 2) . '/core/cart_service.php';
+require_once dirname(__DIR__, 2) . '/core/coupon_service.php';
 
 $pdo = get_db_connection();
 $action = $_GET['action'] ?? 'list';
@@ -225,6 +226,25 @@ if ($action === 'create' && $method === 'POST') {
     }
 
     $shippingFee = $subtotal >= 500000 ? 0 : 30000;
+    $requestedCode = coupon_code((string) ($rawBody['couponCode'] ?? ''));
+    $coupon = null;
+    $discountAmount = 0.0;
+    if ($requestedCode !== '') {
+        $couponStmt = $pdo->prepare('SELECT * FROM coupons WHERE code = :code FOR UPDATE');
+        $couponStmt->execute(['code' => $requestedCode]);
+        $coupon = $couponStmt->fetch();
+        if (!$coupon) {
+            $pdo->rollBack();
+            json_error('Mã giảm giá không tồn tại.', 422);
+        }
+        $evaluation = evaluate_coupon($coupon, $lines, coupon_usage_count($pdo, (int) $coupon['id']), (string) $pdo->query('SELECT NOW()')->fetchColumn());
+        if ($evaluation['reason'] !== null) {
+            $pdo->rollBack();
+            json_error($evaluation['reason'], 422);
+        }
+        $discountAmount = $evaluation['discount'];
+    }
+    $finalAmount = $subtotal + $shippingFee - $discountAmount;
     $orderCode = 'ORD-' . date('Ymd') . '-' . strtoupper(bin2hex(random_bytes(3)));
     $addressSnapshot = [
         'recipientName' => trim((string) $address['recipientName']),
@@ -240,19 +260,25 @@ if ($action === 'create' && $method === 'POST') {
     }
 
     $insertOrder = $pdo->prepare(
-        'INSERT INTO orders (user_id, order_code, total_amount, shipping_fee, final_amount,
+        'INSERT INTO orders (user_id, order_code, total_amount, shipping_fee, discount_amount, coupon_code, final_amount,
                              payment_status, order_status, shipping_address_snapshot)
-         VALUES (:user_id, :order_code, :total_amount, :shipping_fee, :final_amount, "pending", "pending", :address)'
+         VALUES (:user_id, :order_code, :total_amount, :shipping_fee, :discount_amount, :coupon_code, :final_amount, "pending", "pending", :address)'
     );
     $insertOrder->execute([
         'user_id' => $userId,
         'order_code' => $orderCode,
         'total_amount' => $subtotal,
         'shipping_fee' => $shippingFee,
-        'final_amount' => $subtotal + $shippingFee,
+        'discount_amount' => $discountAmount,
+        'coupon_code' => $coupon ? $requestedCode : null,
+        'final_amount' => $finalAmount,
         'address' => json_encode($addressSnapshot, JSON_UNESCAPED_UNICODE),
     ]);
     $orderId = (int) $pdo->lastInsertId();
+    if ($coupon) {
+        $pdo->prepare('INSERT INTO coupon_usages (coupon_id, order_id, user_id, discount_amount) VALUES (:coupon_id, :order_id, :user_id, :discount)')
+            ->execute(['coupon_id' => $coupon['id'], 'order_id' => $orderId, 'user_id' => $userId, 'discount' => $discountAmount]);
+    }
 
     $insertItem = $pdo->prepare(
         'INSERT INTO order_items (order_id, variant_id, seller_id, product_name_snapshot,
@@ -292,7 +318,7 @@ if ($action === 'create' && $method === 'POST') {
     $insertPayment->execute([
         'order_id' => $orderId,
         'method' => $paymentMethod,
-        'amount' => $subtotal + $shippingFee,
+        'amount' => $finalAmount,
     ]);
 
     if ($paymentMethod === 'COD') {
@@ -308,7 +334,9 @@ if ($action === 'create' && $method === 'POST') {
             'orderCode' => $orderCode,
             'totalAmount' => $subtotal,
             'shippingFee' => $shippingFee,
-            'finalAmount' => $subtotal + $shippingFee,
+            'discountAmount' => $discountAmount,
+            'couponCode' => $coupon ? $requestedCode : null,
+            'finalAmount' => $finalAmount,
             'paymentStatus' => 'pending',
             'orderStatus' => 'pending',
             'paymentMethod' => $paymentMethod,
@@ -540,6 +568,8 @@ if ($action === 'delete' && $method === 'POST') {
             // Bỏ qua nếu bảng không có ràng buộc này
         }
 
+        $pdo->prepare('DELETE FROM coupon_usages WHERE order_id = :order_id')
+            ->execute(['order_id' => $orderId]);
         $pdo->prepare('DELETE FROM order_items WHERE order_id = :order_id')
             ->execute(['order_id' => $orderId]);
 

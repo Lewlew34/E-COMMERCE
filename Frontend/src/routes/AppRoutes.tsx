@@ -43,6 +43,7 @@ import { SellerDashboardPage } from '../modules/seller/dashboard/pages/SellerDas
 import { SellerProductsPage } from '../modules/seller/products/pages/SellerProductsPage';
 import { SellerOrdersPage } from '../modules/seller/orders/pages/SellerOrdersPage';
 import { SellerAnalyticsPage } from '../modules/seller/analytics/pages/SellerAnalyticsPage';
+import { VoucherManagePage } from '../modules/vouchers/VoucherManagePage';
 
 export const AppRoutes: React.FC = () => {
   return (
@@ -96,6 +97,7 @@ export const AppRoutes: React.FC = () => {
           <Route path="categories" element={<AdminCategoriesPage />} />
           <Route path="reports" element={<AdminReportsPage />} />
           <Route path="settings" element={<AdminSettingsPage />} />
+          <Route path="vouchers" element={<VoucherManagePage />} />
           <Route path="*" element={<Navigate to="/admin/dashboard" replace />} />
         </Route>
       </Route>
@@ -110,6 +112,7 @@ export const AppRoutes: React.FC = () => {
           <Route path="orders/:id" element={<OrderDetailPage seller />} />
           <Route path="messages" element={<ChatInboxPage />} />
           <Route path="analytics" element={<SellerAnalyticsPage />} />
+          <Route path="vouchers" element={<VoucherManagePage />} />
           <Route path="*" element={<Navigate to="/seller/dashboard" replace />} />
         </Route>
       </Route>
