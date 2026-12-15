@@ -17,7 +17,7 @@ try {
 
     $sql = "
         SELECT 
-            p.id, p.name, p.slug, p.description, p.specifications, p.status, p.seller_id,
+            p.id, p.name, p.slug, p.description, p.specifications, p.status, p.seller_id, p.is_featured,
             b.id AS brand_id, b.name AS brand_name, b.slug AS brand_slug, b.logo AS brand_logo,
             c.id AS category_id, c.name AS category_name, c.slug AS category_slug,
             u.shop_name, u.shop_address

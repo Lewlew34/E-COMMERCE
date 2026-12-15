@@ -126,6 +126,7 @@ CREATE TABLE `products` (
   `description` text DEFAULT NULL,
   `specifications` text DEFAULT NULL,
   `status` varchar(20) DEFAULT 'draft',
+  `is_featured` tinyint(1) NOT NULL DEFAULT 0,
   `created_at` timestamp NOT NULL DEFAULT current_timestamp()
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 

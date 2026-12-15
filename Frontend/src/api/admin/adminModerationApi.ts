@@ -8,6 +8,7 @@ export interface AdminReviewProduct {
   description: string | null;
   specifications: Record<string, string | number>;
   status: string;
+  is_featured: boolean;
   brand_name: string | null;
   category_name: string | null;
   shop_name: string | null;
@@ -38,6 +39,12 @@ export const adminModerationApi = {
     await apiClient<void>(`admin/moderation.php?resource=products&id=${id}`, {
       method: 'PATCH',
       body: { decision }
+    });
+  },
+  async setProductFeatured(id: number, featured: boolean): Promise<void> {
+    await apiClient<void>(`admin/moderation.php?resource=products&action=featured&id=${id}`, {
+      method: 'PATCH',
+      body: { featured }
     });
   }
 };

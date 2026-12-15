@@ -19,10 +19,28 @@ try {
     $priceFilter = '';
     if ($minPrice !== null) $priceFilter .= ' AND v.price >= :min_price';
     if ($maxPrice !== null) $priceFilter .= ' AND v.price <= :max_price';
+    $brandId = isset($_GET['brand_id']) ? filter_var($_GET['brand_id'], FILTER_VALIDATE_INT) : null;
+    $categoryId = isset($_GET['category_id']) ? filter_var($_GET['category_id'], FILTER_VALIDATE_INT) : null;
+    if ($brandId === false || $categoryId === false || ($brandId !== null && $brandId < 1) || ($categoryId !== null && $categoryId < 1)) json_error('Danh mục hoặc thương hiệu không hợp lệ.', 422);
+    $featuredOnly = ($_GET['featured'] ?? '0') === '1';
+    $whereFilter = $featuredOnly ? ' AND p.is_featured = 1' : '';
+    if ($brandId !== null) $whereFilter .= ' AND p.brand_id = :brand_id';
+    $categoryIds = [];
+    if ($categoryId !== null) {
+        $categories = $conn->query('SELECT id, parent_id FROM categories')->fetchAll();
+        $categoryIds = [$categoryId];
+        do {
+            $previousCount = count($categoryIds);
+            foreach ($categories as $category) {
+                if ($category['parent_id'] !== null && in_array((int) $category['parent_id'], $categoryIds, true) && !in_array((int) $category['id'], $categoryIds, true)) $categoryIds[] = (int) $category['id'];
+            }
+        } while (count($categoryIds) !== $previousCount);
+        $whereFilter .= ' AND p.category_id IN (' . implode(',', array_map('intval', $categoryIds)) . ')';
+    }
 
     $query = "
         SELECT 
-            p.id, p.name, p.slug, p.description, p.specifications, p.created_at,
+            p.id, p.name, p.slug, p.description, p.specifications, p.created_at, p.is_featured,
             b.id AS brand_id, b.name AS brand_name, b.slug AS brand_slug, b.logo AS brand_logo,
             c.id AS category_id, c.name AS category_name, c.slug AS category_slug,
             MIN(CASE
@@ -67,8 +85,8 @@ try {
             GROUP BY pv.product_id
         ) sales ON sales.product_id = p.id
         WHERE p.status = 'published'
-          AND (p.seller_id IS NULL OR seller.status = 'active')
-        GROUP BY p.id, p.name, p.slug, p.description, p.specifications, p.created_at,
+          AND (p.seller_id IS NULL OR seller.status = 'active') $whereFilter
+        GROUP BY p.id, p.name, p.slug, p.description, p.specifications, p.created_at, p.is_featured,
                  b.id, b.name, b.slug, b.logo, c.id, c.name, c.slug
         ORDER BY $orderBy
         LIMIT :limit OFFSET :offset
@@ -79,6 +97,7 @@ try {
     $stmt->bindValue(':offset', $offset, PDO::PARAM_INT);
     if ($minPrice !== null) $stmt->bindValue(':min_price', $minPrice);
     if ($maxPrice !== null) $stmt->bindValue(':max_price', $maxPrice);
+    if ($brandId !== null) $stmt->bindValue(':brand_id', $brandId, PDO::PARAM_INT);
     $stmt->execute();
     
     $products = [];

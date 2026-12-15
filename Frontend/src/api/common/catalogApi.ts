@@ -5,6 +5,7 @@ export interface ApiRawProduct {
   id: number;
   created_at?: string;
   sold_count?: number | string;
+  is_featured?: number | string;
   name: string;
   slug: string;
   description: string | null;
@@ -61,7 +62,7 @@ export function mapRawProductToModel(
       name: item.category_name || matchedCat?.name || '',
       slug: item.category_slug || matchedCat?.slug || ''
     },
-    isFeatured: true,
+    isFeatured: Number(item.is_featured) === 1,
     isFlashSale: isFs,
     flashSalePrice: isFs ? price : undefined,
     flashSaleOriginalPrice: isFs ? compareAtPrice : undefined,
@@ -118,22 +119,24 @@ export const catalogApi = {
     }));
   },
 
-  async getProducts(limit = 50, sort: 'newest' | 'best_selling' = 'newest'): Promise<Product[]> {
+  async getProducts(limit = 50, sort: 'newest' | 'best_selling' = 'newest', featured = false): Promise<Product[]> {
     const [rawProducts, brands, categories] = await Promise.all([
-      apiClient<ApiRawProduct[]>(`common/products.php?limit=${limit}&sort=${sort}`),
+      apiClient<ApiRawProduct[]>(`common/products.php?limit=${limit}&sort=${sort}${featured ? '&featured=1' : ''}`),
       this.getBrands(),
       this.getCategories()
     ]);
     return rawProducts.map(p => mapRawProductToModel(p, brands, categories));
   },
 
-  async getAllProductsInPriceRange(minPrice?: number, maxPrice?: number): Promise<Product[]> {
+  async getAllProductsInPriceRange(minPrice?: number, maxPrice?: number, categoryId?: number, brandId?: number): Promise<Product[]> {
     const [brands, categories] = await Promise.all([this.getBrands(), this.getCategories()]);
     const result: Product[] = [];
     for (let page = 1; ; page++) {
       const params = new URLSearchParams({ limit: '100', page: String(page) });
       if (minPrice !== undefined) params.set('min_price', String(minPrice));
       if (maxPrice !== undefined) params.set('max_price', String(maxPrice));
+      if (categoryId !== undefined) params.set('category_id', String(categoryId));
+      if (brandId !== undefined) params.set('brand_id', String(brandId));
       const batch = await apiClient<ApiRawProduct[]>(`common/products.php?${params}`);
       result.push(...batch.map(item => mapRawProductToModel(item, brands, categories)));
       if (batch.length < 100) return result;
@@ -172,6 +175,7 @@ export const catalogApi = {
           isFlashSale: boolean;
         }>;
         isFlashSale: boolean;
+        is_featured: number | string;
       }
       const data = await apiClient<DetailRaw>(`common/product_detail.php?${query}`);
       return {
@@ -196,7 +200,7 @@ export const catalogApi = {
           name: data.category_name || '',
           slug: data.category_slug || ''
         },
-        isFeatured: true,
+        isFeatured: Number(data.is_featured) === 1,
         isFlashSale: data.isFlashSale,
         rating: 5.0,
         reviewCount: 32,

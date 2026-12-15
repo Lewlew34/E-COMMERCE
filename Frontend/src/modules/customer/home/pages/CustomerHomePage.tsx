@@ -59,6 +59,7 @@ export const CustomerHomePage: React.FC = () => {
   const [products, setProducts] = useState<Product[]>([]);
   const [newProducts, setNewProducts] = useState<Product[]>([]);
   const [bestSellers, setBestSellers] = useState<Product[]>([]);
+  const [featuredProducts, setFeaturedProducts] = useState<Product[]>([]);
   const [catalogError, setCatalogError] = useState('');
   const [loading, setLoading] = useState<boolean>(true);
 
@@ -70,14 +71,16 @@ export const CustomerHomePage: React.FC = () => {
       setLoading(true);
       // Gọi PHP Backend API
       try {
-        const [apiProducts, newest, topSelling] = await Promise.all([
+        const [apiProducts, newest, topSelling, featured] = await Promise.all([
           catalogApi.getProducts(8),
           catalogApi.getProducts(8, 'newest'),
-          catalogApi.getProducts(8, 'best_selling')
+          catalogApi.getProducts(8, 'best_selling'),
+          catalogApi.getProducts(8, 'newest', true)
         ]);
         setProducts(apiProducts);
         setNewProducts(newest);
         setBestSellers(topSelling.filter(product => (product.soldCount || 0) > 0));
+        setFeaturedProducts(featured);
       } catch {
         setCatalogError('Không thể tải sản phẩm từ cơ sở dữ liệu.');
       }
@@ -88,7 +91,6 @@ export const CustomerHomePage: React.FC = () => {
   }, []);
 
   const flashSaleProducts = products.filter(p => p.isFlashSale);
-  const featuredProducts = products.filter(p => p.isFeatured || !p.isFlashSale);
 
   const renderRankedSection = (title: string, list: Product[], showSales = false) => list.length > 0 && (
     <section className="max-w-7xl mx-auto px-4 mt-10">

@@ -74,31 +74,11 @@ export const CatalogPage: React.FC = () => {
   const selectedCategory = categories.find(
     category => normalizeFilterValue(category.slug) === normalizeFilterValue(selectedCategorySlug)
   );
-  const selectedCategoryIds = new Set<number>();
-  if (selectedCategory) {
-    selectedCategoryIds.add(selectedCategory.id);
-    let foundChild = true;
-    while (foundChild) {
-      foundChild = false;
-      categories.forEach(category => {
-        if (
-          category.parentId != null
-          && selectedCategoryIds.has(Number(category.parentId))
-          && !selectedCategoryIds.has(category.id)
-        ) {
-          selectedCategoryIds.add(category.id);
-          foundChild = true;
-        }
-      });
-    }
-  }
-
   useEffect(() => {
     let active = true;
-    Promise.all([catalogApi.getAllProductsInPriceRange(minPrice, maxPrice), catalogApi.getBrands(), catalogApi.getCategories()])
-      .then(([products, brands, categories]) => {
+    Promise.all([catalogApi.getBrands(), catalogApi.getCategories()])
+      .then(([brands, categories]) => {
         if (!active) return;
-        setAllProducts(products);
         setBrands(brands);
         setCategories(categories);
       })
@@ -110,12 +90,23 @@ export const CatalogPage: React.FC = () => {
             : 'Không thể tải sản phẩm từ máy chủ. Hãy kiểm tra Apache, MySQL và PHP API.');
         }
       })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-
     return () => { active = false; };
-  }, [minPrice, maxPrice]);
+  }, []);
+
+  useEffect(() => {
+    if (selectedCategorySlug !== 'ALL' && !selectedCategory) {
+      if (categories.length > 0) { setAllProducts([]); setLoading(false); }
+      return;
+    }
+    let active = true;
+    setLoading(true);
+    setLoadError('');
+    catalogApi.getAllProductsInPriceRange(minPrice, maxPrice, selectedCategory?.id, selectedBrandId === 'ALL' ? undefined : selectedBrandId)
+      .then(products => { if (active) setAllProducts(products); })
+      .catch(error => { if (active) setLoadError(error instanceof Error ? error.message : 'Không thể tải sản phẩm.'); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [minPrice, maxPrice, selectedCategorySlug, selectedCategory?.id, selectedBrandId, categories.length]);
 
   useEffect(() => {
     setSelectedCategorySlug(categoryParam);
@@ -138,19 +129,6 @@ export const CatalogPage: React.FC = () => {
       ].join(' '));
 
       if (!searchTerms.every(term => searchableText.includes(term))) return false;
-    }
-
-    // Category
-    if (selectedCategorySlug !== 'ALL') {
-      const matchesCategory = selectedCategory
-        ? selectedCategoryIds.has(Number(p.categoryId))
-        : normalizeFilterValue(p.category?.slug) === normalizeFilterValue(selectedCategorySlug);
-      if (!matchesCategory) return false;
-    }
-
-    // Brand
-    if (selectedBrandId !== 'ALL') {
-      if (Number(p.brandId) !== selectedBrandId) return false;
     }
 
     return true;

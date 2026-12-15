@@ -56,7 +56,7 @@ if ($method === 'GET' && $resource === 'products') {
     }
     $filter = $status === 'all' ? '' : 'AND p.status = :status';
     $stmt = $pdo->prepare(
-        'SELECT p.id, p.name, p.slug, p.description, p.specifications, p.status,
+        'SELECT p.id, p.name, p.slug, p.description, p.specifications, p.status, p.is_featured,
                 b.name AS brand_name, c.name AS category_name,
                 u.shop_name, u.full_name AS seller_name,
                 MIN(v.sku) AS sku, MIN(v.price) AS price, SUM(v.stock_quantity) AS stock_quantity,
@@ -67,7 +67,7 @@ if ($method === 'GET' && $resource === 'products') {
          LEFT JOIN users u ON u.id = p.seller_id
          LEFT JOIN product_variants v ON v.product_id = p.id
          WHERE p.seller_id IS NOT NULL ' . $filter . '
-         GROUP BY p.id, p.name, p.slug, p.description, p.specifications, p.status,
+         GROUP BY p.id, p.name, p.slug, p.description, p.specifications, p.status, p.is_featured,
                   b.name, c.name, u.shop_name, u.full_name
          ORDER BY p.id DESC'
     );
@@ -78,6 +78,7 @@ if ($method === 'GET' && $resource === 'products') {
     }
     $products = array_map(static function (array $product): array {
         $product['id'] = (int) $product['id'];
+        $product['is_featured'] = (bool) $product['is_featured'];
         $product['price'] = $product['price'] === null ? null : (float) $product['price'];
         $product['stock_quantity'] = (int) $product['stock_quantity'];
         $product['specifications'] = json_decode((string) ($product['specifications'] ?? '{}'), true) ?: [];
@@ -88,6 +89,18 @@ if ($method === 'GET' && $resource === 'products') {
 
 if ($method === 'PATCH' && $resource === 'products') {
     $id = require_positive_int($_GET['id'] ?? null, 'ID sản phẩm');
+    if (($_GET['action'] ?? '') === 'featured') {
+        $body = get_json_body();
+        if (!is_array($body) || !array_key_exists('featured', $body) || !is_bool($body['featured'])) json_error('Giá trị nổi bật không hợp lệ.', 422);
+        $stmt = $pdo->prepare('UPDATE products SET is_featured = :featured WHERE id = :id AND status = "published"');
+        $stmt->execute(['featured' => $body['featured'] ? 1 : 0, 'id' => $id]);
+        if ($stmt->rowCount() === 0) {
+            $check = $pdo->prepare('SELECT id FROM products WHERE id = :id AND status = "published"');
+            $check->execute(['id' => $id]);
+            if (!$check->fetch()) json_error('Chỉ sản phẩm đang bán mới được đánh dấu nổi bật.', 404);
+        }
+        json_success(['is_featured' => $body['featured']], 'Đã cập nhật sản phẩm nổi bật.');
+    }
     $decision = (string) (get_json_body()['decision'] ?? '');
     $newStatus = match ($decision) {
         'approve' => 'published',

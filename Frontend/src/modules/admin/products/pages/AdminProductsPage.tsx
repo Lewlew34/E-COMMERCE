@@ -54,6 +54,19 @@ export const AdminProductsPage: React.FC = () => {
     }
   };
 
+  const toggleFeatured = async (product: AdminReviewProduct) => {
+    setBusyId(product.id);
+    try {
+      await adminModerationApi.setProductFeatured(product.id, !product.is_featured);
+      setProducts(previous => previous.map(item => item.id === product.id ? { ...item, is_featured: !item.is_featured } : item));
+      showToast(product.is_featured ? 'Đã bỏ nổi bật.' : 'Đã đánh dấu nổi bật.', 'success');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Không cập nhật được sản phẩm nổi bật.', 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const statusBadge = (status: string) => {
     if (status === 'pending_review') {
       return <span className="px-2.5 py-1 rounded-full text-[10px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">Chờ duyệt</span>;
@@ -147,9 +160,10 @@ export const AdminProductsPage: React.FC = () => {
                     </span>
                     <div className="text-slate-500">Tồn: {product.stock_quantity}</div>
                   </td>
-                  <td className="p-3">{statusBadge(product.status)}</td>
+                  <td className="p-3">{statusBadge(product.status)}{product.is_featured && <div className="mt-1 text-amber-600 font-semibold">Nổi bật</div>}</td>
                   <td className="p-3">
                     <div className="flex justify-end gap-2">
+                      {product.status === 'published' && <button type="button" disabled={busyId === product.id} onClick={() => void toggleFeatured(product)} className="px-2 py-1 rounded-lg border border-amber-300 text-amber-700 disabled:opacity-50 cursor-pointer" title={product.is_featured ? 'Bỏ nổi bật' : 'Đánh dấu nổi bật'}>{product.is_featured ? 'Bỏ nổi bật' : 'Nổi bật'}</button>}
                       <button
                         type="button"
                         onClick={() => setSelected(product)}
