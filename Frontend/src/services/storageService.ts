@@ -520,9 +520,10 @@ export const sellerApiService = {
   async updateOrderStatus(
     id: number,
     status: OrderStatus,
-    trackingNumber?: string
+    trackingNumber?: string,
+    reason?: string
   ): Promise<void> {
-    return sellerOrderApi.updateOrderStatus(id, status, trackingNumber);
+    return (sellerOrderApi.updateOrderStatus as any)(id, status, trackingNumber, reason);
   },
 
   async getMetrics(days = 30): Promise<import('../api').SellerMetrics> {

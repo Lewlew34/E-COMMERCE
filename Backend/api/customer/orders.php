@@ -16,6 +16,78 @@ if (!is_array($rawBody)) {
 }
 
 /**
+ * Bảng giá phí vận chuyển dự phòng theo phương thức giao hàng (FR-61).
+ */
+function get_shipping_rates(): array
+{
+    return [
+        'economy'       => 20000.0,
+        'standard'      => 30000.0,
+        'express'       => 55000.0,
+        'instant'       => 85000.0,
+        'same_day'      => 65000.0,
+        'next_day'      => 45000.0,
+        'scheduled'     => 40000.0,
+        'international' => 180000.0,
+    ];
+}
+
+function normalize_shipping_method(?string $raw): string
+{
+    $val = strtolower(trim((string) $raw));
+    if ($val === '' || $val === 'tiêu chuẩn' || $val === 'tieu chuan') {
+        return 'standard';
+    }
+    if ($val === 'nhanh' || $val === 'fast') {
+        return 'express';
+    }
+    if ($val === 'tiết kiệm' || $val === 'tiet kiem') {
+        return 'economy';
+    }
+    if ($val === 'hỏa tốc' || $val === 'hoa toc') {
+        return 'instant';
+    }
+    if ($val === 'trong ngày' || $val === 'trong ngay' || $val === 'sameday') {
+        return 'same_day';
+    }
+    if ($val === 'ngày hôm sau' || $val === 'ngay hom sau' || $val === 'nextday') {
+        return 'next_day';
+    }
+    if ($val === 'theo lịch hẹn' || $val === 'theo lich hen') {
+        return 'scheduled';
+    }
+    if ($val === 'quốc tế' || $val === 'quoc te') {
+        return 'international';
+    }
+    return $val;
+}
+
+/**
+ * Tính phí vận chuyển hợp lệ: ưu tiên phí động từ client (đã tính theo km & khung giờ),
+ * chỉ dùng bảng giá mặc định nếu client không gửi hoặc gửi giá trị không hợp lệ.
+ */
+function resolve_shipping_fee(array $rawBody, string $shippingMethod, array $shippingRates): float
+{
+    $fallbackFee = (float) ($shippingRates[$shippingMethod] ?? 30000.0);
+    $rawFee = $rawBody['shippingFee'] ?? ($rawBody['shipping_fee'] ?? null);
+
+    if ($rawFee === null || $rawFee === '') {
+        return $fallbackFee;
+    }
+
+    if (!is_numeric($rawFee)) {
+        return $fallbackFee;
+    }
+
+    $clientFee = (float) $rawFee;
+    if (!is_finite($clientFee) || $clientFee < 0 || $clientFee > 5000000) {
+        return $fallbackFee;
+    }
+
+    return (float) (round($clientFee / 1000) * 1000);
+}
+
+/**
  * Chuẩn hóa trạng thái đơn hàng về các giá trị chuẩn của hệ thống:
  * 'pending' | 'confirmed' | 'shipping' | 'delivered' | 'cancelled'
  */
@@ -113,6 +185,14 @@ if ($action === 'create' && $method === 'POST') {
     $items = $rawBody['items'] ?? null;
     $address = $rawBody['shippingAddress'] ?? null;
     $paymentMethod = strtoupper(trim((string) ($rawBody['paymentMethod'] ?? '')));
+    $shippingMethod = normalize_shipping_method(
+        (string) ($rawBody['shippingMethod'] ?? ($rawBody['shipping_method'] ?? 'standard'))
+    );
+    $shippingRates = get_shipping_rates();
+
+    if (!array_key_exists($shippingMethod, $shippingRates)) {
+        json_error('Phương thức vận chuyển không hợp lệ.', 422);
+    }
 
     if ($paymentMethod === 'VNPAY') {
         $paymentMethod = 'BANK_TRANSFER';
@@ -224,7 +304,8 @@ if ($action === 'create' && $method === 'POST') {
         ];
     }
 
-    $shippingFee = $subtotal >= 500000 ? 0 : 30000;
+    $shippingFee = resolve_shipping_fee($rawBody, $shippingMethod, $shippingRates);
+    $finalAmount = $subtotal + $shippingFee;
     $orderCode = 'ORD-' . date('Ymd') . '-' . strtoupper(bin2hex(random_bytes(3)));
     $addressSnapshot = [
         'recipientName' => trim((string) $address['recipientName']),
@@ -240,16 +321,18 @@ if ($action === 'create' && $method === 'POST') {
     }
 
     $insertOrder = $pdo->prepare(
-        'INSERT INTO orders (user_id, order_code, total_amount, shipping_fee, final_amount,
+        'INSERT INTO orders (user_id, order_code, total_amount, shipping_fee, shipping_method, final_amount,
                              payment_status, order_status, shipping_address_snapshot)
-         VALUES (:user_id, :order_code, :total_amount, :shipping_fee, :final_amount, "pending", "pending", :address)'
+         VALUES (:user_id, :order_code, :total_amount, :shipping_fee, :shipping_method, :final_amount,
+                 "pending", "pending", :address)'
     );
     $insertOrder->execute([
         'user_id' => $userId,
         'order_code' => $orderCode,
         'total_amount' => $subtotal,
         'shipping_fee' => $shippingFee,
-        'final_amount' => $subtotal + $shippingFee,
+        'shipping_method' => $shippingMethod,
+        'final_amount' => $finalAmount,
         'address' => json_encode($addressSnapshot, JSON_UNESCAPED_UNICODE),
     ]);
     $orderId = (int) $pdo->lastInsertId();
@@ -292,7 +375,7 @@ if ($action === 'create' && $method === 'POST') {
     $insertPayment->execute([
         'order_id' => $orderId,
         'method' => $paymentMethod,
-        'amount' => $subtotal + $shippingFee,
+        'amount' => $finalAmount,
     ]);
 
     if ($paymentMethod === 'COD') {
@@ -307,8 +390,9 @@ if ($action === 'create' && $method === 'POST') {
             'id' => $orderId,
             'orderCode' => $orderCode,
             'totalAmount' => $subtotal,
+            'shippingMethod' => $shippingMethod,
             'shippingFee' => $shippingFee,
-            'finalAmount' => $subtotal + $shippingFee,
+            'finalAmount' => $finalAmount,
             'paymentStatus' => 'pending',
             'orderStatus' => 'pending',
             'paymentMethod' => $paymentMethod,
@@ -330,7 +414,7 @@ if ($action === 'create' && $method === 'POST') {
 // 2. LẤY DANH SÁCH ĐƠN HÀNG CỦA KHÁCH HÀNG (MY ORDERS)
 if (in_array($action, ['list', 'detail'], true) && $method === 'GET') {
     $stmt = $pdo->prepare(
-        'SELECT o.id, o.user_id, o.order_code, o.total_amount, o.shipping_fee, o.final_amount,
+        'SELECT o.id, o.user_id, o.order_code, o.total_amount, o.shipping_fee, o.shipping_method, o.final_amount,
                 COALESCE(NULLIF(pay.status, ""), o.payment_status) AS payment_status,
                 o.payment_status AS order_payment_status,
                 o.order_status, o.shipping_address_snapshot, o.created_at, o.updated_at,
@@ -369,6 +453,7 @@ if (in_array($action, ['list', 'detail'], true) && $method === 'GET') {
             'userId' => (int) $row['user_id'],
             'orderCode' => $row['order_code'],
             'totalAmount' => (float) $row['total_amount'],
+            'shippingMethod' => (string) ($row['shipping_method'] ?? 'standard'),
             'shippingFee' => (float) $row['shipping_fee'],
             'finalAmount' => (float) $row['final_amount'],
             'paymentStatus' => $effectivePaymentStatus,

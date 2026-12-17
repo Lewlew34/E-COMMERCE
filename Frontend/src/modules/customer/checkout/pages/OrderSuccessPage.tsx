@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useSearchParams, useNavigate, useLocation } from 'react-router-dom';
-import { CheckCircle2, ShoppingBag, Package } from 'lucide-react';
+import { CheckCircle2, ShoppingBag, Package, Truck } from 'lucide-react';
 
 interface OrderItem {
   name: string;
@@ -19,6 +19,9 @@ interface OrderViewModel {
     address?: string;
     fullAddress?: string;
   };
+  shippingMethod: string;
+  shippingLabel: string;
+  shippingFee: number;
   amount: number;
   method: string;
 }
@@ -29,6 +32,44 @@ const ORDER_STORAGE_KEYS = [
   'pendingVNPayOrder',
   'lastOrder',
 ] as const;
+
+const SHIPPING_RATE_MAP: Record<string, { label: string; fee: number }> = {
+  standard: { label: 'Giao tiêu chuẩn (2 - 4 ngày)', fee: 30000 },
+  express: { label: 'Giao nhanh (1 - 2 ngày)', fee: 55000 },
+};
+
+function resolveShippingInfo(rawOrder: any): {
+  shippingMethod: string;
+  shippingLabel: string;
+  shippingFee: number;
+} {
+  const rawMethod = String(
+    rawOrder?.shippingMethod || rawOrder?.shipping_method || 'standard'
+  )
+    .toLowerCase()
+    .trim();
+
+  const normalizedMethod =
+    rawMethod === 'express' || rawMethod === 'nhanh' ? 'express' : 'standard';
+
+  const fallbackConfig = SHIPPING_RATE_MAP[normalizedMethod] || SHIPPING_RATE_MAP.standard;
+
+  const parsedFee = Number(
+    rawOrder?.shippingFee ?? rawOrder?.shipping_fee
+  );
+  const shippingFee =
+    Number.isFinite(parsedFee) && parsedFee >= 0 ? parsedFee : fallbackConfig.fee;
+
+  const shippingLabel = String(
+    rawOrder?.shippingLabel || rawOrder?.shipping_label || fallbackConfig.label
+  ).trim();
+
+  return {
+    shippingMethod: normalizedMethod,
+    shippingLabel,
+    shippingFee,
+  };
+}
 
 function normalizeCodeVariants(rawCode: string): string[] {
   const clean = String(rawCode || '').trim();
@@ -318,6 +359,9 @@ function mapRawOrderToViewModel(
       'COD'
   ).trim();
 
+  const shippingMeta = resolveShippingInfo(rawOrder);
+  const itemsSubtotal = items.reduce((sum, i) => sum + i.price * i.quantity, 0);
+
   const numericAmount = Number(
     rawOrder?.finalAmount ??
       rawOrder?.final_amount ??
@@ -332,7 +376,9 @@ function mapRawOrderToViewModel(
       ? numericAmount
       : fallback.vnpAmountVnd && fallback.vnpAmountVnd > 0
         ? fallback.vnpAmountVnd
-        : items.reduce((sum, i) => sum + i.price * i.quantity, 0);
+        : itemsSubtotal > 0
+          ? itemsSubtotal + shippingMeta.shippingFee
+          : shippingMeta.shippingFee;
 
   const userFallback = getFallbackUserShipping();
   const resolvedName = String(
@@ -372,6 +418,9 @@ function mapRawOrderToViewModel(
       address: resolvedAddress,
       fullAddress: resolvedAddress,
     },
+    shippingMethod: shippingMeta.shippingMethod,
+    shippingLabel: shippingMeta.shippingLabel,
+    shippingFee: shippingMeta.shippingFee,
     amount: resolvedAmount,
     method: resolveMethodLabel({
       paymentParam: fallback.paymentParam,
@@ -510,6 +559,7 @@ export const OrderSuccessPage: React.FC = () => {
     const matchedSource =
       stateOrder || findMatchingStoredOrder(orderCodeParam, txnIdParam);
     const userFallback = getFallbackUserShipping();
+    const defaultShipping = resolveShippingInfo({});
 
     if (matchedSource) {
       const vm = mapRawOrderToViewModel(matchedSource, {
@@ -548,7 +598,10 @@ export const OrderSuccessPage: React.FC = () => {
           address: userFallback.address,
           fullAddress: userFallback.address,
         },
-        amount: vnpAmountVnd,
+        shippingMethod: defaultShipping.shippingMethod,
+        shippingLabel: defaultShipping.shippingLabel,
+        shippingFee: defaultShipping.shippingFee,
+        amount: vnpAmountVnd > 0 ? vnpAmountVnd : defaultShipping.shippingFee,
         method: resolveMethodLabel({
           paymentParam,
           vnpTxnRef,
@@ -612,6 +665,15 @@ export const OrderSuccessPage: React.FC = () => {
   const displayedAddress =
     orderData.shippingInfo.fullAddress || orderData.shippingInfo.address || '';
 
+  const itemsSubtotal = orderData.items.reduce(
+    (sum, item) => sum + item.price * item.quantity,
+    0
+  );
+  const displayedSubtotal =
+    itemsSubtotal > 0
+      ? itemsSubtotal
+      : Math.max(0, Number(orderData.amount || 0) - Number(orderData.shippingFee || 0));
+
   return (
     <div className="max-w-4xl mx-auto px-4 py-12">
       <div className="bg-white p-8 rounded-3xl border border-slate-200 shadow-xl space-y-8">
@@ -670,15 +732,32 @@ export const OrderSuccessPage: React.FC = () => {
               {displayedAddress || 'Chưa cập nhật'}
             </p>
           </div>
-          <div>
-            <h3 className="font-bold text-slate-800 mb-2">
-              Hình Thức Thanh Toán
-            </h3>
-            <p className="font-medium text-blue-600">{orderData.method}</p>
-            <p className="text-slate-500 mt-2">
-              Trạng thái:{' '}
-              <span className="text-emerald-600 font-bold">Thành công</span>
-            </p>
+          <div className="space-y-2">
+            <div>
+              <h3 className="font-bold text-slate-800 mb-1 flex items-center gap-1.5">
+                <Truck className="w-4 h-4 text-blue-600" />
+                <span>Vận Chuyển & Thanh Toán</span>
+              </h3>
+              <p className="text-slate-600">
+                <span className="font-medium">Phương thức giao:</span>{' '}
+                <span className="font-bold text-slate-800">
+                  {orderData.shippingLabel}
+                </span>
+              </p>
+              <p className="text-slate-600">
+                <span className="font-medium">Phí vận chuyển:</span>{' '}
+                <span className="font-bold text-blue-600">
+                  {Number(orderData.shippingFee || 0).toLocaleString('vi-VN')} đ
+                </span>
+              </p>
+            </div>
+            <div className="pt-1 border-t border-slate-200/70">
+              <p className="font-medium text-blue-600">{orderData.method}</p>
+              <p className="text-slate-500 mt-0.5">
+                Trạng thái:{' '}
+                <span className="text-emerald-600 font-bold">Thành công</span>
+              </p>
+            </div>
           </div>
         </div>
 
@@ -724,13 +803,27 @@ export const OrderSuccessPage: React.FC = () => {
             </div>
           )}
 
-          <div className="pt-4 border-t border-slate-200 flex justify-between items-center text-sm font-black">
-            <span className="text-slate-900">Tổng thanh toán:</span>
-            <span className="text-blue-600 text-base">
-              {orderData.amount
-                ? orderData.amount.toLocaleString('vi-VN') + ' đ'
-                : '0 đ'}
-            </span>
+          <div className="pt-4 border-t border-slate-200 space-y-2 text-xs">
+            <div className="flex justify-between text-slate-600">
+              <span>Tạm tính:</span>
+              <span className="font-semibold text-slate-800">
+                {displayedSubtotal.toLocaleString('vi-VN')} đ
+              </span>
+            </div>
+            <div className="flex justify-between text-slate-600">
+              <span>Phí vận chuyển ({orderData.shippingLabel}):</span>
+              <span className="font-semibold text-slate-800">
+                {Number(orderData.shippingFee || 0).toLocaleString('vi-VN')} đ
+              </span>
+            </div>
+            <div className="pt-2 border-t border-slate-100 flex justify-between items-center text-sm font-black">
+              <span className="text-slate-900">Tổng thanh toán:</span>
+              <span className="text-blue-600 text-base">
+                {orderData.amount
+                  ? orderData.amount.toLocaleString('vi-VN') + ' đ'
+                  : '0 đ'}
+              </span>
+            </div>
           </div>
         </div>
 

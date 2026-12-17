@@ -27,6 +27,7 @@ import { useWishlist } from '../contexts/WishlistContext';
 import { useAuthModal } from '../contexts/AuthModalContext';
 import { AIChatWidget } from '../components/common/AIChatWidget';
 import { TawkToChat } from '../components/common/TawkToChat';
+import { SupportChannelsWidget } from '../components/common/SupportChannelsWidget';
 import { MailchimpSubscribeForm } from '../components/common/MailchimpSubscribeForm';
 import { ChatNotificationLink } from '../modules/chat/components/ChatNotificationLink';
 
@@ -42,7 +43,6 @@ export const CustomerLayout: React.FC = () => {
   const location = useLocation();
   const selectedCategory = new URLSearchParams(location.search).get('cat');
   const navClass = (active: boolean) => 'flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-2 transition-colors focus-visible:outline-2 focus-visible:outline-blue-600 ' + (active ? 'bg-blue-100 text-blue-700 font-bold shadow-sm' : 'hover:bg-blue-50 hover:text-blue-700');
-
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
@@ -284,7 +284,7 @@ export const CustomerLayout: React.FC = () => {
                         <span>Liên hệ shop</span>
                       </Link>
                     )}
-                    
+
                     <div className="border-t border-slate-100 my-1" />
                     <button
                       type="button"
@@ -441,6 +441,7 @@ export const CustomerLayout: React.FC = () => {
       {/* Keep the local product assistant separate from the live shop inbox. */}
       <AIChatWidget />
       <TawkToChat />
+      <SupportChannelsWidget />
     </div>
   );
 };

@@ -236,10 +236,15 @@ export const SellerOrdersPage: React.FC = () => {
     }
   };
 
-  const handleUpdateStatus = async (order: Order, nextStatus: OrderStatus, trackingNumber?: string) => {
+  const handleUpdateStatus = async (
+    order: Order,
+    nextStatus: OrderStatus,
+    trackingNumber?: string,
+    reason?: string
+  ) => {
     let apiUpdated = false;
     try {
-      await sellerApiService.updateOrderStatus(order.id, nextStatus, trackingNumber);
+      await (sellerApiService.updateOrderStatus as any)(order.id, nextStatus, trackingNumber, reason);
       apiUpdated = true;
     } catch (err) {
       showToast(
@@ -255,6 +260,17 @@ export const SellerOrdersPage: React.FC = () => {
     if (apiUpdated) {
       showToast(`Đã chuyển đơn ${order.orderCode} sang trạng thái "${nextStatus.toUpperCase()}".`, 'success');
     }
+  };
+
+  const handleCancelOrder = (order: Order) => {
+    const reason = window.prompt(`Nhập lý do hủy đơn ${order.orderCode} (tồn kho của shop sẽ được hoàn lại):`);
+    if (reason === null) return;
+    const trimmedReason = reason.trim();
+    if (!trimmedReason) {
+      showToast('Vui lòng nhập lý do hủy đơn hàng.', 'error');
+      return;
+    }
+    void handleUpdateStatus(order, 'cancelled', undefined, trimmedReason);
   };
 
   const filteredOrders = orders.filter(o => {
@@ -402,11 +418,7 @@ export const SellerOrdersPage: React.FC = () => {
                       {(order.orderStatus === 'pending' || order.orderStatus === 'confirmed') && (
                         <button
                           type="button"
-                          onClick={() => {
-                            if (window.confirm(`Hủy đơn ${order.orderCode}? Tồn kho sản phẩm của shop sẽ được hoàn lại.`)) {
-                              void handleUpdateStatus(order, 'cancelled');
-                            }
-                          }}
+                          onClick={() => handleCancelOrder(order)}
                           className="px-2.5 py-1 rounded bg-slate-100 hover:bg-rose-50 text-slate-700 hover:text-rose-600 font-medium text-[11px] cursor-pointer"
                         >
                           Hủy đơn

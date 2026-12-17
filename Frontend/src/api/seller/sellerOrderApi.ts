@@ -6,10 +6,19 @@ export const sellerOrderApi = {
     return apiClient<Order[]>('seller/orders.php');
   },
 
-  async updateOrderStatus(id: number, status: OrderStatus, trackingNumber?: string): Promise<void> {
+  async updateOrderStatus(
+    id: number,
+    status: OrderStatus,
+    trackingNumber?: string,
+    reason?: string
+  ): Promise<void> {
     await apiClient<void>(`seller/orders.php?id=${id}`, {
       method: 'PATCH',
-      body: { status, trackingNumber }
+      body: {
+        status,
+        ...(trackingNumber !== undefined ? { trackingNumber } : {}),
+        ...(reason !== undefined ? { reason } : {})
+      }
     });
   }
 };
