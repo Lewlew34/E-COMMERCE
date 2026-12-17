@@ -9,6 +9,8 @@ interface DetailOrder {
   orderStatus: string;
   paymentStatus: string;
   paymentMethod: string;
+  shippingMethod?: string;
+  shipping_method?: string;
   transactionId?: string;
   sellerTrackingNumber?: string;
   shipments?: { shopName?: string; trackingNumber?: string; status: string }[];
@@ -24,6 +26,8 @@ const labels: Record<string, string> = {
   completed: 'Hoàn tất', cancelled: 'Đã hủy', returned: 'Đã trả hàng', paid: 'Đã thanh toán',
   refunded: 'Đã hoàn tiền', failed: 'Thất bại', unpaid: 'Chưa thanh toán',
   COD: 'Thanh toán khi nhận hàng', BANK_TRANSFER: 'Chuyển khoản / VNPay', CREDIT_CARD: 'Thẻ / PayPal',
+  economy: 'Tiết kiệm', standard: 'Tiêu chuẩn', express: 'Nhanh', instant: 'Hỏa tốc (Giao 1 - 4 Giờ)',
+  same_day: 'Giao trong ngày', next_day: 'Giao ngày hôm sau', scheduled: 'Theo lịch hẹn', international: 'Quốc tế',
 };
 
 export function OrderDetailPage({ seller = false }: { seller?: boolean }) {
@@ -42,6 +46,16 @@ export function OrderDetailPage({ seller = false }: { seller?: boolean }) {
     return () => { active = false; };
   }, [id, seller]);
   const address = order?.shippingAddressSnapshot || {};
+  const rawShippingMethod =
+    order?.shippingMethod ||
+    order?.shipping_method ||
+    address.shippingMethod ||
+    address.shipping_method ||
+    '';
+  const shippingMethodLabel = rawShippingMethod
+    ? (labels[rawShippingMethod] || rawShippingMethod)
+    : 'Chưa ghi nhận';
+
   return (
     <main className="mx-auto max-w-5xl px-4 py-8 text-slate-800">
       <Link to={back} className="text-blue-700 hover:underline">← Quay lại danh sách đơn hàng</Link>
@@ -53,6 +67,8 @@ export function OrderDetailPage({ seller = false }: { seller?: boolean }) {
           <div><h2 className="font-bold">Thông tin đơn hàng</h2>
             <p className="mt-2">Ngày đặt {new Date(order.createdAt).toLocaleString('vi-VN')}</p>
             <p>{labels[order.orderStatus] || order.orderStatus}</p>
+            <p>Phương thức vận chuyển: {shippingMethodLabel}</p>
+            <p>Phí vận chuyển: {formatCurrencyVN(Number(order.shippingFee || 0))}</p>
             <p>{labels[order.paymentMethod] || order.paymentMethod} · {order.paymentStatus === 'pending' ? 'Chờ thanh toán' : labels[order.paymentStatus] || order.paymentStatus}</p>
             {order.transactionId && <p className="break-all">Mã giao dịch {order.transactionId}</p>}
             {order.sellerTrackingNumber && <p>Mã vận đơn {order.sellerTrackingNumber}</p>}
@@ -75,7 +91,7 @@ export function OrderDetailPage({ seller = false }: { seller?: boolean }) {
           </div>)}
           <div className="border-t pt-4 text-right">
             <p>Tiền hàng {formatCurrencyVN(order.totalAmount)}</p>
-            {!seller && <p>Phí giao hàng {formatCurrencyVN(order.shippingFee)}</p>}
+            <p>Phí giao hàng {formatCurrencyVN(Number(order.shippingFee || 0))}</p>
             <p className="mt-2 text-lg font-bold text-blue-700">{seller ? 'Tổng tiền hàng của shop' : 'Tổng thanh toán'} {formatCurrencyVN(order.finalAmount)}</p>
           </div>
         </section>

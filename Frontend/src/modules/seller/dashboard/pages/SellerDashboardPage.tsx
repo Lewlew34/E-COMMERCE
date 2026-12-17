@@ -17,6 +17,38 @@ import type { Order } from '../../../../types/ecommerce.types';
 import { formatCurrencyVN } from '../../../../utils/format';
 import { useToast } from '../../../../contexts/ToastContext';
 
+const KNOWN_CITIES = [
+  'TP. Hồ Chí Minh',
+  'Hà Nội',
+  'Đà Nẵng',
+  'Cần Thơ',
+  'Hải Phòng',
+  'Bình Dương',
+  'Đồng Nai'
+];
+
+function inferCityFromLocation(loc: LocationResult): string {
+  if (loc.city && String(loc.city).trim()) {
+    return String(loc.city).trim();
+  }
+  const text = `${loc.fullAddress || ''} ${loc.address || ''}`.toLowerCase();
+  for (const city of KNOWN_CITIES) {
+    if (text.includes(city.toLowerCase())) {
+      return city;
+    }
+  }
+  if (text.includes('hồ chí minh') || text.includes('ho chi minh') || text.includes('sài gòn') || text.includes('sai gon')) {
+    return 'TP. Hồ Chí Minh';
+  }
+  if (text.includes('hà nội') || text.includes('ha noi')) {
+    return 'Hà Nội';
+  }
+  if (text.includes('đà nẵng') || text.includes('da nang')) {
+    return 'Đà Nẵng';
+  }
+  return '';
+}
+
 export const SellerDashboardPage: React.FC = () => {
   const [metrics, setMetrics] = useState<SellerMetrics | null>(null);
   const [orders, setOrders] = useState<Order[]>([]);
@@ -27,6 +59,7 @@ export const SellerDashboardPage: React.FC = () => {
   const [showWarehousePicker, setShowWarehousePicker] = useState(false);
   const [warehouseLocation, setWarehouseLocation] = useState<{
     address: string;
+    city?: string;
     lat: number;
     lng: number;
   }>(() => {
@@ -36,14 +69,17 @@ export const SellerDashboardPage: React.FC = () => {
     } catch {}
     return {
       address: 'Kho vận & Showroom LHK Tech - Tân Bình, TP. Hồ Chí Minh',
+      city: 'TP. Hồ Chí Minh',
       lat: 10.8015,
       lng: 106.6558
     };
   });
 
   const handleUpdateWarehouse = (loc: LocationResult) => {
+    const inferredCity = inferCityFromLocation(loc);
     const updated = {
       address: loc.fullAddress,
+      city: inferredCity,
       lat: loc.lat,
       lng: loc.lng
     };
