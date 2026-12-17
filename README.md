@@ -20,7 +20,7 @@ Hệ thống sàn thương mại điện tử chuyên biệt cho các thiết b�
   - **Kiến trúc:** RESTful API chuẩn hóa JSON (`json_success`, `json_error`), phân quyền theo 5 nhóm người dùng
   - **Cơ sở dữ liệu:** MySQL / MariaDB (kết nối PDO Singleton bảo mật chống SQL Injection)
   - **Trí tuệ nhân tạo:** Tích hợp **Google Gemini API** cho trợ lý ảo tư vấn công nghệ thông minh
-  - **Cổng thanh toán:** **VNPAY Sandbox** & **PayPal SDK**
+  - **Thanh toán:** COD, VietQR thử nghiệm, VNPay Sandbox và PayPal SDK
   - **Dịch vụ Email:** SMTP qua TLS/SSL cho mã OTP khôi phục mật khẩu; email trạng thái đơn hàng tiếp tục dùng PHP `mail()`.
 - **SEO & Social Sharing Prerender:**
   - Đường dẫn thân thiện chuẩn SEO (`/product/:slug`)
@@ -107,7 +107,7 @@ E-COMMERCE/
   - Vẫn hỗ trợ nhập tay truyền thống song song 100%.
 - **Thanh Toán Đa Phương Thức:**
   1. **COD**: Thanh toán tiền mặt khi nhận hàng.
-  2. **VietQR 24/7**: Quét mã QR chuyển khoản ngân hàng tức thì.
+  2. **VietQR (thử nghiệm)**: Hiển thị mã QR theo số tiền và mã đơn. Nút xác nhận hiện chưa đối soát giao dịch ngân hàng; xem lưu ý ở phần Thanh toán bên dưới.
   3. **VNPAY Sandbox**: Thanh toán qua thẻ ATM / Internet Banking / VNPAY-QR.
   4. **PayPal**: Thanh toán qua cổng quốc tế bằng thẻ Visa / MasterCard / PayPal.
 - **Trang Showroom Trực Tiếp Miền Nam (`/showroom`):**
@@ -125,6 +125,7 @@ E-COMMERCE/
 - **Quản lý vị trí Kho / Showroom của Shop (`/seller/dashboard`):** Mỗi Shop có thể tự chọn và ghim vị trí kho xuất hàng của riêng mình trên bản đồ để khách hàng định vị điểm xuất phát đơn hàng.
 - **Xử lý đơn hàng gian hàng (`/seller/orders`):** Tiếp nhận đơn hàng, duyệt giao đơn, cập nhật mã vận đơn riêng theo từng shop.
 - **Hộp thư tư vấn bán hàng (`/seller/messages`):** Quản lý toàn bộ danh sách hội thoại khách hàng, nhận thông báo tin nhắn chưa đọc.
+- **Lịch sử trạng thái đơn:** Backend ghi trạng thái cũ/mới, người đổi, lý do, mã vận đơn và thời gian trong cùng transaction khi người bán cập nhật đơn.
 - **Báo cáo doanh thu & Phân tích (`/seller/analytics`):** Thống kê doanh thu ròng, cảnh báo sản phẩm sắp hết hàng ($\le 5$).
 
 ### 3. Kênh Quản Trị Viên (Admin Center)
@@ -138,7 +139,7 @@ E-COMMERCE/
 
 ## 🗄️ Cấu Trúc Cơ Sở Dữ Liệu (`techecommercedb`)
 
-Sau khi chạy đầy đủ các migration, hệ thống có 21 bảng. Hai bảng `conversations` và `messages` là cấu trúc chat cũ; các API hiện tại dùng `chat_conversations` và `chat_messages`.
+Chạy `0000_base_schema.sql` rồi các migration phù hợp với trạng thái database. Hai bảng `conversations` và `messages` là cấu trúc chat cũ; các API hiện tại dùng `chat_conversations` và `chat_messages`. Ngoài các bảng dưới đây, migrations mới còn tạo bảng mã giảm giá, OTP và lịch sử trạng thái người bán.
 
 | STT | Bảng Cơ Sở Dữ Liệu | Vai Trò & Nghiệp Vụ |
 | :---: | :--- | :--- |
@@ -150,7 +151,7 @@ Sau khi chạy đầy đủ các migration, hệ thống có 21 bảng. Hai bả
 | 6 | `product_variants` | Biến thể cấu hình SKU (giá bán, giá so sánh, tồn kho, RAM/SSD/Màu sắc) |
 | 7 | `carts` | Giỏ hàng của người dùng |
 | 8 | `cart_items` | Danh sách sản phẩm và số lượng trong giỏ hàng |
-| 9 | `orders` | Đơn hàng, mã đơn, tổng tiền, địa chỉ giao hàng, trạng thái xử lý |
+| 9 | `orders` | Đơn hàng, mã đơn, phí và phương thức vận chuyển, giảm giá, địa chỉ giao hàng, trạng thái xử lý |
 | 10 | `order_items` | Snapshot tên sản phẩm, cấu hình biến thể và giá bán gắn với từng shop |
 | 11 | `payments` | Lịch sử giao dịch thanh toán (COD, VietQR, VNPAY, PayPal) |
 | 12 | `flash_sales` | Chiến dịch giờ vàng giảm giá (Khung giờ bắt đầu & kết thúc) |
@@ -163,6 +164,10 @@ Sau khi chạy đầy đủ các migration, hệ thống có 21 bảng. Hai bả
 | 19 | `conversations` | Bảng hội thoại chat cũ, chưa được API hiện tại sử dụng |
 | 20 | `messages` | Bảng tin nhắn chat cũ, chưa được API hiện tại sử dụng |
 | 21 | `transactions` | Chi tiết giao dịch từ cổng thanh toán, gồm mã giao dịch và tiền tệ |
+| 22 | `coupons` | Mã giảm giá và điều kiện áp dụng |
+| 23 | `coupon_usages` | Lần sử dụng mã giảm giá theo đơn và khách hàng |
+| 24 | `password_reset_otps` | OTP đặt lại mật khẩu |
+| 25 | `seller_order_status_history` | Lịch sử chuyển trạng thái đơn theo từng người bán |
 
 ---
 
@@ -198,9 +203,10 @@ extension=fileinfo
    6. `Backend/migrations/20261201_password_reset_otps.sql`
    7. `Backend/migrations/20261214_product_created_at_local.sql` (chỉ chạy một lần trên database local cũ còn thiếu `products.created_at`; không chạy trên Alwaysdata đã có cột hoặc database tạo từ baseline mới)
    8. `Backend/migrations/20261215_product_featured.sql` (chỉ chạy một lần trên database cũ còn thiếu `products.is_featured`; database tạo từ baseline mới đã có cột)
-   9. `Backend/migrations/20261215_coupons.sql` (chạy một lần trên cả database local và Alwaysdata trước khi dùng voucher; tạo `coupons`, `coupon_usages` và cột giảm giá trong `orders`)
+   9. `Backend/migrations/20261215_coupons.sql` (chạy một lần trước khi dùng voucher; tạo `coupons`, `coupon_usages` và cột giảm giá trong `orders`)
+   10. `Backend/migrations/20261217_order_shipping_and_status_history.sql` (chạy một lần trước khi dùng phương thức vận chuyển và lịch sử trạng thái; thêm `orders.shipping_method` và tạo `seller_order_status_history`)
 
-   File baseline chỉ tạo cấu trúc, không chèn dữ liệu mẫu; database mới sẽ chưa có sản phẩm hay tài khoản demo. Với database đã được tạo từ `techecommercedb.sql`, **không chạy lại baseline hoặc ba migration chat**; chỉ chạy các migration còn thiếu `20261126_transactions.sql` và `20261201_password_reset_otps.sql` khi bảng tương ứng chưa tồn tại. Hãy sao lưu database trước khi áp dụng migration.
+   File baseline chỉ tạo cấu trúc, không chèn dữ liệu mẫu; database mới sẽ chưa có sản phẩm hay tài khoản demo. Với database đã được tạo từ `techecommercedb.sql`, **không chạy lại baseline**. Kiểm tra bảng/cột đã có trước khi chạy từng migration; đặc biệt câu `ALTER TABLE` thêm cột sẽ báo lỗi nếu chạy lần hai. Hãy sao lưu database trước khi áp dụng migration. Workflow triển khai mã nguồn **không tự chạy migration**.
 
 ### 4. Cấu hình file môi trường `.env`
 Tạo một file có tên **`.env`** tại thư mục gốc `E-COMMERCE/` (sao chép nội dung từ `.env.example`):
@@ -231,6 +237,21 @@ MAIL_FROM_ADDRESS=your_store_gmail@gmail.com
 MAIL_FROM_NAME=LHK Tech
 ```
 
+`VITE_API_URL` và các biến `VITE_*` dùng cho frontend phải có mặt khi Vite build. Nếu chạy frontend từ thư mục `Frontend/`, có thể sao chép `Frontend/.env.example` thành `Frontend/.env.local` và chỉnh URL API cho đúng đường dẫn Apache của máy. Không commit các file `.env` chứa khóa hoặc mật khẩu.
+
+Các tích hợp tùy chọn:
+
+| Biến | Dùng cho |
+|---|---|
+| `VNPAY_TMN_CODE`, `VNPAY_HASH_SECRET`, `VNPAY_RETURN_URL` | VNPay Sandbox ở backend |
+| `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET`, `VITE_PAYPAL_CLIENT_ID` | PayPal Sandbox; `VITE_PAYPAL_CLIENT_ID` là giá trị công khai khi build frontend |
+| `VIETQR_BANK_ID`, `VIETQR_ACCOUNT_NO`, `VIETQR_ACCOUNT_NAME` | Tài khoản nhận hiển thị trong QR; kiểm tra kỹ trước khi thử thanh toán |
+| `VITE_ZALO_URL`, `VITE_MESSENGER_URL`, `VITE_SUPPORT_HOTLINE` | Kênh hỗ trợ hiển thị trong frontend |
+
+### Trạng thái thanh toán VietQR hiện tại
+
+VietQR đang phục vụ **thử nghiệm luồng giao diện**. Backend tạo ảnh QR theo thông tin tài khoản, số tiền và mã đơn, nhưng **chưa kết nối API/webhook báo tiền vào**. Nút “Tôi đã chuyển khoản” hiện đặt trạng thái `paid` theo thao tác của khách, không chứng minh ngân hàng đã nhận tiền. Không dùng trạng thái này để giao hàng hoặc đối soát đơn thật. Nếu đưa website cho khách mua hàng thật, hãy tắt lựa chọn VietQR cho đến khi có bước xác minh giao dịch đáng tin cậy. URL/tài khoản mẫu trong mã phải được thay bằng cấu hình thật trước khi thử chuyển tiền.
+
 #### Tạo App Password cho Gmail gửi OTP
 
 `MAIL_USERNAME` và `MAIL_FROM_ADDRESS` là cùng một Gmail do cửa hàng quản lý, dùng để **gửi email đi**. Khách không cần kết nối Gmail của họ; khi khách yêu cầu đặt lại mật khẩu, hệ thống gửi OTP đến email đã đăng ký trong sàn.
@@ -249,8 +270,9 @@ Trước khi thử, chạy migration `Backend/migrations/20261201_password_reset
 ### 5. Kết nối Backend với Apache XAMPP
 Để Apache của XAMPP nhận diện được thư mục mã nguồn Backend, mở **Command Prompt (cmd) với quyền Administrator** và chạy lệnh tạo liên kết:
 ```cmd
-mklink /J "C:\xampp\htdocs\TechMart" "C:\Users\Asus\Documents\hoc\E-COMMERCE"
+mklink /J "C:\xampp\htdocs\TechMart" "C:\duong-dan-den\E-COMMERCE"
 ```
+Thay đường dẫn thứ hai bằng đường dẫn tuyệt đối đến bản clone của bạn. Nếu đã đặt dự án trực tiếp trong `htdocs`, không cần tạo liên kết. Đường dẫn `TechMart` phải khớp với `VITE_API_URL`.
 > Kiểm tra kết nối Backend bằng cách mở trình duyệt truy cập:  
 > `http://localhost/TechMart/Backend/api/common/products.php`. Nếu trả về chuỗi JSON thì Backend đã hoạt động chính xác.
 
@@ -269,6 +291,8 @@ npm run dev
 ```
 
 Sau khi chạy lệnh, mở trình duyệt truy cập: **`http://localhost:3000`**.
+
+Để kiểm tra mã trước khi đẩy lên GitHub, chạy `npm run lint` và `npm run build` trong `Frontend/`; với các file PHP vừa sửa, chạy `php -l <đường-dẫn-file.php>`.
 
 ---
 
