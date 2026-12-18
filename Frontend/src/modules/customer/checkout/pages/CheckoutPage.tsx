@@ -370,22 +370,6 @@ function normalizeCityName(rawText: string): string {
     return '';
 }
 
-function readSellerWarehouseFromStorage(): WarehouseSnapshot {
-    try {
-        const raw = localStorage.getItem('seller_warehouse_location');
-        if (raw) {
-            const parsed = JSON.parse(raw);
-            const address = String(parsed?.address || DEFAULT_SHOP_WAREHOUSE.address);
-            const city = normalizeCityName(String(parsed?.city || '') || address) || DEFAULT_SHOP_WAREHOUSE.city;
-            const fallbackCoord = CITY_COORDS[city] || CITY_COORDS[DEFAULT_SHOP_WAREHOUSE.city];
-            const lat = Number.isFinite(Number(parsed?.lat)) ? Number(parsed.lat) : fallbackCoord.lat;
-            const lng = Number.isFinite(Number(parsed?.lng)) ? Number(parsed.lng) : fallbackCoord.lng;
-            return { address, city, lat, lng };
-        }
-    } catch {}
-    return DEFAULT_SHOP_WAREHOUSE;
-}
-
 function haversineDistanceKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
     const toRad = (deg: number) => (deg * Math.PI) / 180;
     const R = 6371;
@@ -574,26 +558,42 @@ export function CheckoutPage() {
     const [couponQuote, setCouponQuote] = useState<CouponQuote | null>(null);
     const [couponError, setCouponError] = useState('');
     const [showCoupons, setShowCoupons] = useState(false);
-    const [shopWarehouse, setShopWarehouse] = useState<WarehouseSnapshot>(() =>
-        readSellerWarehouseFromStorage()
-    );
+    const [shopWarehouses, setShopWarehouses] = useState<WarehouseSnapshot[]>([]);
+    const [warehouseLoading, setWarehouseLoading] = useState(true);
+    const [warehouseError, setWarehouseError] = useState('');
+    const warehouseItemsKey = JSON.stringify(checkoutItems.map(item => item.variantId));
+    const shopWarehouse = shopWarehouses[0] || DEFAULT_SHOP_WAREHOUSE;
     const [currentHour, setCurrentHour] = useState<number>(() => new Date().getHours());
 
     useEffect(() => {
-        const refreshWarehouse = () => {
-            setShopWarehouse(readSellerWarehouseFromStorage());
-            setCurrentHour(new Date().getHours());
-        };
-        refreshWarehouse();
+        let active = true;
+        setWarehouseLoading(true);
+        setWarehouseError('');
+        fetch(`${API_BASE}/customer/checkout_warehouses.php`, {
+            method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ items: checkoutItems.map(item => ({ variantId: item.variantId })) })
+        }).then(async response => {
+            const body = await response.json();
+            if (!response.ok || body.status !== 'success') throw new Error(body.message || 'Không tải được vị trí kho.');
+            const unique = new Map<string, WarehouseSnapshot>();
+            for (const row of body.data || []) {
+                const city = normalizeCityName(String(row.city || '')) || DEFAULT_SHOP_WAREHOUSE.city;
+                const fallback = CITY_COORDS[city] || DEFAULT_SHOP_WAREHOUSE;
+                unique.set(String(row.seller_id ?? 'platform'), {
+                    address: String(row.address || DEFAULT_SHOP_WAREHOUSE.address), city,
+                    lat: row.lat == null ? fallback.lat : Number(row.lat),
+                    lng: row.lng == null ? fallback.lng : Number(row.lng)
+                });
+            }
+            if (active) setShopWarehouses([...unique.values()]);
+        }).catch(error => { if (active) setWarehouseError(error instanceof Error ? error.message : 'Không tải được vị trí kho.'); })
+          .finally(() => { if (active) setWarehouseLoading(false); });
         const timer = window.setInterval(() => setCurrentHour(new Date().getHours()), 60000);
-        window.addEventListener('storage', refreshWarehouse);
-        window.addEventListener('focus', refreshWarehouse);
         return () => {
+            active = false;
             window.clearInterval(timer);
-            window.removeEventListener('storage', refreshWarehouse);
-            window.removeEventListener('focus', refreshWarehouse);
         };
-    }, []);
+    }, [warehouseItemsKey]);
 
     const [shippingMethod, setShippingMethod] = useState<ShippingMethodKey>('standard');
     const [isShippingExpanded, setIsShippingExpanded] = useState(true);
@@ -714,14 +714,14 @@ export function CheckoutPage() {
     const displayedDiscount = selectedCoupon?.usable ? selectedCoupon.discount : 0;
 
     const distanceKm = useMemo(
-        () => estimateDistanceKm(shopWarehouse, shippingInfo, selectedMapLocation),
-        [shopWarehouse, shippingInfo, selectedMapLocation]
+        () => Math.max(...(shopWarehouses.length ? shopWarehouses : [shopWarehouse]).map(warehouse => estimateDistanceKm(warehouse, shippingInfo, selectedMapLocation))),
+        [shopWarehouses, shippingInfo, selectedMapLocation]
     );
 
     const timeSlot = useMemo(() => getTimeSlotInfo(currentHour), [currentHour]);
     const normalizedBuyerCity = normalizeCityName(shippingInfo.city) || shippingInfo.city.trim();
     const normalizedShopCity = normalizeCityName(shopWarehouse.city) || shopWarehouse.city.trim();
-    const isSameCityAsShop = Boolean(normalizedBuyerCity) && normalizedBuyerCity === normalizedShopCity;
+    const isSameCityAsShop = Boolean(normalizedBuyerCity) && shopWarehouses.length > 0 && shopWarehouses.every(warehouse => normalizeCityName(warehouse.city) === normalizedBuyerCity);
 
     const getShippingUnavailableReason = (option: ShippingOption): string | undefined => {
         if (option.requireSameCityAsShop && !isSameCityAsShop) {
@@ -753,7 +753,8 @@ export function CheckoutPage() {
 
     const selectedShipping =
         SHIPPING_OPTIONS.find((item) => item.key === shippingMethod && !getShippingUnavailableReason(item)) ?? SHIPPING_OPTIONS[3];
-    const shippingFee = calculateDynamicShippingFee(selectedShipping, distanceKm, currentHour);
+    const shippingFee = (shopWarehouses.length ? shopWarehouses : [shopWarehouse]).reduce(
+        (sum, warehouse) => sum + calculateDynamicShippingFee(selectedShipping, estimateDistanceKm(warehouse, shippingInfo, selectedMapLocation), currentHour), 0);
     const grandTotalAmount = Math.max(0, totalAmount + shippingFee - displayedDiscount);
 
     const saveLocalOrderSnapshot = (orderRecord: any) => {
@@ -976,6 +977,7 @@ export function CheckoutPage() {
 
     const handleOrderSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
         e.preventDefault();
+        if (warehouseLoading || warehouseError || shopWarehouses.length === 0) return;
 
         if (loading || verifyingPaypal || confirmingVietqr) return;
         if (!validateFormBeforeSubmit()) return;
@@ -1164,7 +1166,7 @@ export function CheckoutPage() {
 
     const cityOptions = [...new Set([...CITY_LIST, normalizedBuyerCity, shippingInfo.city].filter(Boolean))];
     const districtOptions = [...new Set([...(LOCATION_DATA[normalizedBuyerCity] || LOCATION_DATA[shippingInfo.city] || []), shippingInfo.district].filter(Boolean))];
-    const isSubmitDisabled = loading || verifyingPaypal || confirmingVietqr || checkoutItems.length === 0 || (couponCode !== '' && (!couponQuote || !selectedCoupon?.usable));
+    const isSubmitDisabled = loading || warehouseLoading || Boolean(warehouseError) || shopWarehouses.length === 0 || verifyingPaypal || confirmingVietqr || checkoutItems.length === 0 || (couponCode !== '' && (!couponQuote || !selectedCoupon?.usable));
 
     const getDynamicInputStyle = (fieldKey: string): React.CSSProperties => ({
         ...inputStyle,
@@ -1462,7 +1464,7 @@ export function CheckoutPage() {
                             ) : (
                                 <>
                                     <div style={{ marginBottom: '16px', padding: '12px 14px', borderRadius: '12px', backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', fontSize: '12px', color: '#334155', display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                                        <div>🏪 <strong>Kho Shop ({normalizedShopCity}):</strong> {shopWarehouse.address}</div>
+                                        <div>🏪 <strong>Kho Shop ({normalizedShopCity}){shopWarehouses.length > 1 ? ` và ${shopWarehouses.length - 1} kho khác` : ''}:</strong> {shopWarehouse.address}</div>
                                         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', color: '#475569' }}>
                                             <span>📏 Khoảng cách ước tính: <strong>{distanceKm} km</strong></span>
                                             <span>🕒 Khung giờ đặt: <strong>{timeSlot.label}</strong></span>
@@ -1661,6 +1663,7 @@ export function CheckoutPage() {
                             </div>
                         </div>
 
+                        {warehouseError && <p role="alert" style={{ color: '#dc2626' }}>{warehouseError}</p>}
                         <button
                             type="submit"
                             disabled={isSubmitDisabled}

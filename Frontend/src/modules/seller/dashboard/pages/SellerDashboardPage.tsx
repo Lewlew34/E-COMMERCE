@@ -13,6 +13,7 @@ import {
 import { LocationPickerModal, type LocationResult } from '../../../../components/map/LocationPickerModal';
 import { ShopLocationMap } from '../../../../components/map/ShopLocationMap';
 import { sellerApiService, type SellerMetrics } from '../../../../services/storageService';
+import { apiClient } from '../../../../api/client';
 import type { Order } from '../../../../types/ecommerce.types';
 import { formatCurrencyVN } from '../../../../utils/format';
 import { useToast } from '../../../../contexts/ToastContext';
@@ -62,20 +63,14 @@ export const SellerDashboardPage: React.FC = () => {
     city?: string;
     lat: number;
     lng: number;
-  }>(() => {
-    try {
-      const saved = localStorage.getItem('seller_warehouse_location');
-      if (saved) return JSON.parse(saved);
-    } catch {}
-    return {
+  }>(() => ({
       address: 'Kho vận & Showroom LHK Tech - Tân Bình, TP. Hồ Chí Minh',
       city: 'TP. Hồ Chí Minh',
       lat: 10.8015,
       lng: 106.6558
-    };
-  });
+    }));
 
-  const handleUpdateWarehouse = (loc: LocationResult) => {
+  const handleUpdateWarehouse = async (loc: LocationResult) => {
     const inferredCity = inferCityFromLocation(loc);
     const updated = {
       address: loc.fullAddress,
@@ -83,14 +78,19 @@ export const SellerDashboardPage: React.FC = () => {
       lat: loc.lat,
       lng: loc.lng
     };
-    setWarehouseLocation(updated);
     try {
-      localStorage.setItem('seller_warehouse_location', JSON.stringify(updated));
-    } catch {}
-    showToast('Đã lưu vị trí kho / showroom của shop thành công!', 'success');
+      await apiClient('seller/warehouse.php', { method: 'PUT', body: updated });
+      setWarehouseLocation(updated);
+      showToast('Đã lưu vị trí kho / showroom của shop thành công!', 'success');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Không lưu được vị trí kho.', 'error');
+    }
   };
 
   useEffect(() => {
+    apiClient<{address: string; city: string; lat: number; lng: number} | null>('seller/warehouse.php')
+      .then(warehouse => { if (warehouse?.address) setWarehouseLocation(warehouse); })
+      .catch(error => showToast(error instanceof Error ? error.message : 'Không tải được vị trí kho.', 'error'));
     Promise.all([sellerApiService.getMetrics(30), sellerApiService.getOrders()])
       .then(([nextMetrics, nextOrders]) => {
         setMetrics(nextMetrics);

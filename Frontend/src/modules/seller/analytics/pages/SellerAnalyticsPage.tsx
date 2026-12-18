@@ -27,9 +27,9 @@ export const SellerAnalyticsPage: React.FC = () => {
 
   const cards = metrics ? [
     { title: `Doanh thu (${period.replace('DAYS', ' ngày')})`, value: formatCurrencyVN(Number(metrics.revenue)), icon: DollarSign },
-    { title: 'Tổng đơn hàng', value: String(metrics.order_count), icon: ShoppingBag },
-    { title: 'Đơn đã hoàn thành', value: String(metrics.delivered_count), icon: TrendingUp },
-    { title: 'Tồn kho hiện tại', value: String(metrics.stock_count), icon: Package }
+    { title: `Đơn hàng (${period.replace('DAYS', ' ngày')})`, value: String(metrics.order_count), icon: ShoppingBag },
+    { title: `Đơn đã hoàn thành (${period.replace('DAYS', ' ngày')})`, value: String(metrics.delivered_count), icon: TrendingUp },
+    { title: 'Tồn kho hiện tại (không theo kỳ)', value: String(metrics.stock_count), icon: Package }
   ] : [];
 
   return (

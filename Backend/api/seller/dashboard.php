@@ -25,22 +25,38 @@ $summary = $pdo->prepare(
         WHERE stock_product.seller_id = :seller_id_stock
           AND stock_product.status = "published") AS stock_count,
        COUNT(DISTINCT CASE WHEN v.stock_quantity <= 5 THEN p.id END) AS low_stock_count,
-       COUNT(DISTINCT o.id) AS order_count,
-       COUNT(DISTINCT CASE WHEN COALESCE(sos.status, o.order_status) = "pending" THEN o.id END) AS pending_count,
-       COUNT(DISTINCT CASE WHEN COALESCE(sos.status, o.order_status) = "confirmed" THEN o.id END) AS confirmed_count,
-       COUNT(DISTINCT CASE WHEN COALESCE(sos.status, o.order_status) = "shipping" THEN o.id END) AS shipping_count,
-       COUNT(DISTINCT CASE WHEN COALESCE(sos.status, o.order_status) = "delivered" THEN o.id END) AS delivered_count,
-       COALESCE(SUM(CASE WHEN COALESCE(sos.status, o.order_status) = "delivered"
-           AND o.created_at >= DATE_SUB(CURDATE(), INTERVAL ' . $days . ' DAY) THEN oi.total_price ELSE 0 END), 0) AS revenue
+       (SELECT COUNT(DISTINCT oi2.order_id) FROM order_items oi2 JOIN orders o2 ON o2.id = oi2.order_id
+        WHERE oi2.seller_id = :seller_id_orders AND o2.created_at >= DATE_SUB(CURDATE(), INTERVAL ' . $days . ' DAY)) AS order_count,
+       (SELECT COUNT(DISTINCT oi2.order_id) FROM order_items oi2 JOIN orders o2 ON o2.id = oi2.order_id
+        LEFT JOIN seller_order_status sos2 ON sos2.order_id = o2.id AND sos2.seller_id = oi2.seller_id
+        WHERE oi2.seller_id = :seller_id_pending AND o2.created_at >= DATE_SUB(CURDATE(), INTERVAL ' . $days . ' DAY)
+        AND COALESCE(sos2.status, o2.order_status) = "pending") AS pending_count,
+       (SELECT COUNT(DISTINCT oi2.order_id) FROM order_items oi2 JOIN orders o2 ON o2.id = oi2.order_id
+        LEFT JOIN seller_order_status sos2 ON sos2.order_id = o2.id AND sos2.seller_id = oi2.seller_id
+        WHERE oi2.seller_id = :seller_id_confirmed AND o2.created_at >= DATE_SUB(CURDATE(), INTERVAL ' . $days . ' DAY)
+        AND COALESCE(sos2.status, o2.order_status) = "confirmed") AS confirmed_count,
+       (SELECT COUNT(DISTINCT oi2.order_id) FROM order_items oi2 JOIN orders o2 ON o2.id = oi2.order_id
+        LEFT JOIN seller_order_status sos2 ON sos2.order_id = o2.id AND sos2.seller_id = oi2.seller_id
+        WHERE oi2.seller_id = :seller_id_shipping AND o2.created_at >= DATE_SUB(CURDATE(), INTERVAL ' . $days . ' DAY)
+        AND COALESCE(sos2.status, o2.order_status) = "shipping") AS shipping_count,
+       (SELECT COUNT(DISTINCT oi2.order_id) FROM order_items oi2 JOIN orders o2 ON o2.id = oi2.order_id
+        LEFT JOIN seller_order_status sos2 ON sos2.order_id = o2.id AND sos2.seller_id = oi2.seller_id
+        WHERE oi2.seller_id = :seller_id_delivered AND o2.created_at >= DATE_SUB(CURDATE(), INTERVAL ' . $days . ' DAY)
+        AND COALESCE(sos2.status, o2.order_status) = "delivered") AS delivered_count,
+       (SELECT COALESCE(SUM(oi2.total_price), 0) FROM order_items oi2 JOIN orders o2 ON o2.id = oi2.order_id
+        LEFT JOIN seller_order_status sos2 ON sos2.order_id = o2.id AND sos2.seller_id = oi2.seller_id
+        WHERE oi2.seller_id = :seller_id_revenue AND o2.created_at >= DATE_SUB(CURDATE(), INTERVAL ' . $days . ' DAY)
+        AND COALESCE(sos2.status, o2.order_status) = "delivered"
+        AND o2.payment_status NOT IN ("failed", "refunded")) AS revenue
      FROM products p
      LEFT JOIN product_variants v ON v.product_id = p.id
-     LEFT JOIN order_items oi ON oi.seller_id = p.seller_id AND oi.variant_id = v.id
-     LEFT JOIN orders o ON o.id = oi.order_id AND o.created_at >= DATE_SUB(CURDATE(), INTERVAL ' . $days . ' DAY)
-     LEFT JOIN seller_order_status sos ON sos.order_id = o.id AND sos.seller_id = p.seller_id
      WHERE p.seller_id = :seller_id AND p.status = "published"'
 );
 $summary->bindValue(':seller_id', $sellerId, PDO::PARAM_INT);
 $summary->bindValue(':seller_id_stock', $sellerId, PDO::PARAM_INT);
+foreach (['seller_id_orders', 'seller_id_pending', 'seller_id_confirmed', 'seller_id_shipping', 'seller_id_delivered', 'seller_id_revenue'] as $parameter) {
+    $summary->bindValue(':' . $parameter, $sellerId, PDO::PARAM_INT);
+}
 $summary->execute();
 $metrics = $summary->fetch() ?: [];
 
@@ -54,6 +70,7 @@ $top = $pdo->prepare(
      WHERE oi.seller_id = :seller_id AND o.created_at >= DATE_SUB(CURDATE(), INTERVAL ' . $days . ' DAY)
        AND COALESCE((SELECT sos.status FROM seller_order_status sos
          WHERE sos.order_id = o.id AND sos.seller_id = :seller_id_status LIMIT 1), o.order_status) = "delivered"
+       AND o.payment_status NOT IN ("failed", "refunded")
      GROUP BY p.id, p.name, v.sku, v.stock_quantity
      ORDER BY revenue DESC LIMIT 10'
 );

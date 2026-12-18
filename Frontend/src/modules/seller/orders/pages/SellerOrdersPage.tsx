@@ -18,147 +18,32 @@ import type { Order, OrderStatus } from '../../../../types/ecommerce.types';
 import { formatCurrencyVN } from '../../../../utils/format';
 import { useToast } from '../../../../contexts/ToastContext';
 
-const mapStatusToOrderStatus = (raw: any): OrderStatus => {
-  const s = String(raw || 'pending').toLowerCase();
-  if (s.includes('cancel') || s.includes('hủy') || s.includes('thất bại')) return 'cancelled';
-  if (s.includes('deliver') || s.includes('hoàn tất') || s.includes('thành công') || s.includes('giao xong')) {
-    return 'delivered';
-  }
-  if (s.includes('ship') || s.includes('vận chuyển') || s.includes('đang giao')) return 'shipping';
-  if (s.includes('confirm') || s.includes('duyệt') || s.includes('xác nhận')) {
-    return s.includes('chờ') ? 'pending' : 'confirmed';
-  }
-  return 'pending';
-};
-
-const readLocalSellerOrders = (): any[] => {
-  const keys = ['seller_orders', 'customer_orders', 'pendingVNPayOrder'];
-  const merged: any[] = [];
-  const seen = new Set<string>();
-
-  for (const key of keys) {
-    try {
-      const raw = localStorage.getItem(key);
-      if (!raw) continue;
-      const parsed = JSON.parse(raw);
-      const list = Array.isArray(parsed) ? parsed : parsed && typeof parsed === 'object' ? [parsed] : [];
-      for (const item of list) {
-        if (!item || typeof item !== 'object') continue;
-        const code = String(item.orderCode || item.id || item.transactionId || '');
-        const uniqueKey = code || JSON.stringify(item).slice(0, 60);
-        if (!seen.has(uniqueKey)) {
-          seen.add(uniqueKey);
-          merged.push(item);
-        }
-      }
-    } catch {
-      // Bỏ qua key lỗi định dạng
-    }
-  }
-
-  return merged;
-};
-
-const mapLocalToOrder = (o: any, idx: number): Order => {
-  const mappedStatus = mapStatusToOrderStatus(o.orderStatus || o.status);
-  const rawItems = Array.isArray(o.items) ? o.items : [];
-  const totalAmt = Number(o.finalAmount ?? o.totalAmount ?? o.amount ?? 0);
-
-  return {
-    id: Number(o.id) || idx + 90000,
-    orderCode: String(o.orderCode || o.id || `DH-${90000 + idx}`),
-    orderStatus: mappedStatus,
-    createdAt: o.createdAt || o.date || new Date().toISOString(),
-    finalAmount: totalAmt,
-    paymentMethod: String(o.paymentMethod || o.method || 'VNPay QR Sandbox'),
-    sellerTrackingNumber: o.sellerTrackingNumber || o.trackingNumber || '',
-    items: rawItems.map((item: any, i: number) => {
-      const qty = Number(item.quantity || 1);
-      const unitPrice = Number(item.price ?? item.variant?.price ?? (totalAmt / Math.max(qty, 1)));
-      return {
-        id: item.id || i + 1,
-        productNameSnapshot: item.productNameSnapshot || item.name || item.product?.name || 'Sản phẩm công nghệ',
-        quantity: qty,
-        price: unitPrice,
-        totalPrice: Number(item.totalPrice ?? unitPrice * qty)
-      };
-    }),
-    shippingAddressSnapshot: {
-      recipientName: o.shippingAddressSnapshot?.recipientName || o.shippingInfo?.fullName || 'Khách hàng',
-      phone: o.shippingAddressSnapshot?.phone || o.shippingAddressSnapshot?.recipientPhone || o.shippingInfo?.phone || '',
-      addressLine:
-        o.shippingAddressSnapshot?.addressLine ||
-        o.shippingInfo?.address ||
-        o.shippingInfo?.fullAddress ||
-        'TP. Hồ Chí Minh',
-      ward: o.shippingAddressSnapshot?.ward || o.shippingInfo?.ward || '',
-      district: o.shippingAddressSnapshot?.district || o.shippingInfo?.district || '',
-      city: o.shippingAddressSnapshot?.city || o.shippingInfo?.city || 'TP. Hồ Chí Minh'
-    }
-  } as Order;
-};
-
 export const SellerOrdersPage: React.FC = () => {
   const [orders, setOrders] = useState<Order[]>([]);
   const [paymentHistory, setPaymentHistory] = useState<SellerPaymentRecord[]>([]);
   const [paymentHistoryError, setPaymentHistoryError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [ordersError, setOrdersError] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
   const { showToast } = useToast();
 
-  const buildMergedOrders = async (): Promise<Order[]> => {
-    const localRaw = readLocalSellerOrders();
-    const localMapped = localRaw.map(mapLocalToOrder);
-
-    let apiOrders: Order[] = [];
-    try {
-      const res = await sellerApiService.getOrders();
-      if (Array.isArray(res)) {
-        apiOrders = res;
-      }
-    } catch {
-      // Dùng dữ liệu local nếu API trả về lỗi/trống
-    }
-
-    const apiByCode = new Map<string, Order>();
-    for (const apiOrder of apiOrders) {
-      apiByCode.set(String(apiOrder.orderCode), apiOrder);
-    }
-
-    const mergedLocalWithApi: Order[] = localMapped.map(localOrder => {
-      const apiMatch = apiByCode.get(String(localOrder.orderCode));
-      if (!apiMatch) return localOrder;
-      return {
-        ...localOrder,
-        id: apiMatch.id ?? localOrder.id,
-        orderStatus: mapStatusToOrderStatus(apiMatch.orderStatus || localOrder.orderStatus),
-        finalAmount: Number(apiMatch.finalAmount ?? localOrder.finalAmount),
-        paymentMethod: apiMatch.paymentMethod || localOrder.paymentMethod,
-        sellerTrackingNumber: apiMatch.sellerTrackingNumber || localOrder.sellerTrackingNumber
-      };
-    });
-
-    const seenCodes = new Set(mergedLocalWithApi.map(o => String(o.orderCode)));
-    const allOrders = [
-      ...mergedLocalWithApi,
-      ...apiOrders.filter(o => !seenCodes.has(String(o.orderCode)))
-    ];
-
-    return allOrders;
-  };
+  const loadOrders = async (): Promise<Order[]> => sellerApiService.getOrders();
 
   const refreshOrders = async () => {
     const [ordersResult, paymentsResult] = await Promise.allSettled([
-      buildMergedOrders(),
+      loadOrders(),
       sellerApiService.getPaymentHistory()
     ]);
 
     if (ordersResult.status === 'fulfilled') {
       setOrders(ordersResult.value);
+      setOrdersError(null);
       if (selectedOrder) {
         setSelectedOrder(ordersResult.value.find(order => String(order.orderCode) === String(selectedOrder.orderCode)) || null);
       }
+    } else {
+      setOrdersError(ordersResult.reason instanceof Error ? ordersResult.reason.message : 'Không tải được đơn hàng.');
     }
     if (paymentsResult.status === 'fulfilled') {
       setPaymentHistory(paymentsResult.value);
@@ -171,14 +56,15 @@ export const SellerOrdersPage: React.FC = () => {
   useEffect(() => {
     const loadOrdersAndPayments = async () => {
       const [ordersResult, paymentsResult] = await Promise.allSettled([
-        buildMergedOrders(),
+        loadOrders(),
         sellerApiService.getPaymentHistory()
       ]);
 
       if (ordersResult.status === 'fulfilled') {
         setOrders(ordersResult.value);
+        setOrdersError(null);
       } else {
-        showToast(ordersResult.reason instanceof Error ? ordersResult.reason.message : 'Không tải được đơn hàng.', 'error');
+        setOrdersError(ordersResult.reason instanceof Error ? ordersResult.reason.message : 'Không tải được đơn hàng.');
       }
 
       if (paymentsResult.status === 'fulfilled') {
@@ -192,49 +78,7 @@ export const SellerOrdersPage: React.FC = () => {
 
     void loadOrdersAndPayments();
 
-    const handleStorageChange = () => {
-      void refreshOrders();
-    };
-    window.addEventListener('storage', handleStorageChange);
-    return () => window.removeEventListener('storage', handleStorageChange);
   }, []);
-
-  const syncLocalOrderStatus = (orderCode: string, nextStatus: OrderStatus, trackingNumber?: string) => {
-    const labelMap: Record<OrderStatus, string> = {
-      pending: 'Chờ xác nhận',
-      confirmed: 'Đã duyệt đơn',
-      shipping: 'Đang giao hàng',
-      delivered: 'Đã giao thành công',
-      cancelled: 'Đã hủy'
-    };
-
-    const keys = ['seller_orders', 'customer_orders'];
-    for (let i = 0; i < localStorage.length; i++) {
-      const k = localStorage.key(i);
-      if (k && k.startsWith('orders_')) {
-        keys.push(k);
-      }
-    }
-
-    for (const key of Array.from(new Set(keys))) {
-      try {
-        const list = JSON.parse(localStorage.getItem(key) || '[]');
-        if (!Array.isArray(list)) continue;
-        const updated = list.map((item: any) => {
-          if (String(item.orderCode || item.id) !== String(orderCode)) return item;
-          return {
-            ...item,
-            orderStatus: nextStatus,
-            status: labelMap[nextStatus],
-            sellerTrackingNumber: trackingNumber !== undefined ? trackingNumber : item.sellerTrackingNumber
-          };
-        });
-        localStorage.setItem(key, JSON.stringify(updated));
-      } catch {
-        // Bỏ qua lỗi ghi local
-      }
-    }
-  };
 
   const handleUpdateStatus = async (
     order: Order,
@@ -242,24 +86,14 @@ export const SellerOrdersPage: React.FC = () => {
     trackingNumber?: string,
     reason?: string
   ) => {
-    let apiUpdated = false;
     try {
       await (sellerApiService.updateOrderStatus as any)(order.id, nextStatus, trackingNumber, reason);
-      apiUpdated = true;
     } catch (err) {
-      showToast(
-        err instanceof Error
-          ? `API chưa cập nhật DB (${err.message}), đã cập nhật tạm trên trình duyệt.`
-          : 'API chưa cập nhật DB, đã cập nhật tạm trên trình duyệt.',
-        'info'
-      );
+      showToast(err instanceof Error ? err.message : 'Không cập nhật được trạng thái đơn hàng.', 'error');
+      return;
     }
-
-    syncLocalOrderStatus(String(order.orderCode), nextStatus, trackingNumber);
     await refreshOrders();
-    if (apiUpdated) {
-      showToast(`Đã chuyển đơn ${order.orderCode} sang trạng thái "${nextStatus.toUpperCase()}".`, 'success');
-    }
+    showToast(`Đã chuyển đơn ${order.orderCode} sang trạng thái "${nextStatus.toUpperCase()}".`, 'success');
   };
 
   const handleCancelOrder = (order: Order) => {
@@ -346,6 +180,8 @@ export const SellerOrdersPage: React.FC = () => {
           <tbody className="divide-y divide-slate-100 font-medium">
             {loading ? (
               <tr><td colSpan={6} className="py-8 text-center text-slate-400">Đang tải đơn hàng...</td></tr>
+            ) : ordersError ? (
+              <tr><td colSpan={6} className="py-8 text-center text-rose-600" role="alert">{ordersError}</td></tr>
             ) : filteredOrders.length === 0 ? (
               <tr>
                 <td colSpan={6} className="py-8 text-center text-slate-400">
