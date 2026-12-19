@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   BarChart3,
@@ -16,6 +16,7 @@ import {
 import { LocationPickerModal, type LocationResult } from '../../../../components/map/LocationPickerModal';
 import { ShopLocationMap } from '../../../../components/map/ShopLocationMap';
 import { DEFAULT_SHOWROOM, type ShowroomConfig } from '../../../customer/showroom/pages/ShowroomPage';
+import { platformSettingsApi } from '../../../../api/platformSettingsApi';
 import { adminMetricsApi, adminModerationApi } from '../../../../api';
 import type { AdminReport, AdminReportPeriod } from '../../../../api';
 import type { User } from '../../../../types/auth.types';
@@ -34,16 +35,12 @@ export const AdminDashboardPage: React.FC = () => {
   const [pendingSellers, setPendingSellers] = useState<User[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const requestId = useRef(0);
   const { showToast } = useToast();
 
   const [showMapModal, setShowMapModal] = useState(false);
-  const [showroomConfig, setShowroomConfig] = useState<ShowroomConfig>(() => {
-    try {
-      const saved = localStorage.getItem('lhk_main_showroom');
-      if (saved) return JSON.parse(saved);
-    } catch {}
-    return DEFAULT_SHOWROOM;
-  });
+  const [showroomConfig, setShowroomConfig] = useState<ShowroomConfig>(DEFAULT_SHOWROOM);
+  const [showroomReady, setShowroomReady] = useState(false);
 
   const handleMapLocationSelect = (loc: LocationResult) => {
     setShowroomConfig((prev: ShowroomConfig) => ({
@@ -55,32 +52,45 @@ export const AdminDashboardPage: React.FC = () => {
     showToast('Đã nhận tọa độ từ bản đồ! Bấm "Lưu Cấu Hình Showroom" để áp dụng toàn sàn.', 'info');
   };
 
-  const handleSaveShowroom = (e: React.FormEvent) => {
+  const handleSaveShowroom = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      localStorage.setItem('lhk_main_showroom', JSON.stringify(showroomConfig));
+      await platformSettingsApi.update({ showroom: showroomConfig });
       showToast('Đã lưu cấu hình Showroom chính thành công!', 'success');
-    } catch {
-      showToast('Không thể lưu cấu hình Showroom.', 'error');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Không thể lưu cấu hình Showroom.', 'error');
     }
   };
 
+  useEffect(() => {
+    platformSettingsApi.get().then(settings => {
+      if (settings.showroom) setShowroomConfig(settings.showroom);
+      setShowroomReady(settings.configured);
+      if (!settings.configured) showToast('Cần chạy migration platform_settings trước khi lưu showroom.', 'error');
+    }).catch(error => showToast(error instanceof Error ? error.message : 'Không tải được showroom.', 'error'));
+  }, []);
+
   const loadDashboard = async () => {
+    const currentRequest = ++requestId.current;
     setLoading(true);
     setError('');
+    setReport(null);
+    setPendingSellers([]);
     try {
       const [nextReport, sellers] = await Promise.all([
         adminMetricsApi.getMetrics(period, date),
         adminModerationApi.getSellers('pending')
       ]);
+      if (currentRequest !== requestId.current) return;
       setReport(nextReport);
       setPendingSellers(sellers);
     } catch (loadError) {
+      if (currentRequest !== requestId.current) return;
       const message = loadError instanceof Error ? loadError.message : 'Không tải được dữ liệu quản trị.';
       setError(message);
       showToast(message, 'error');
     } finally {
-      setLoading(false);
+      if (currentRequest === requestId.current) setLoading(false);
     }
   };
 
@@ -456,6 +466,7 @@ export const AdminDashboardPage: React.FC = () => {
                   </span>
                   <button
                     type="submit"
+                    disabled={!showroomReady}
                     className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer shadow-xs"
                   >
                     <Save className="w-3.5 h-3.5" />

@@ -41,28 +41,28 @@ $range = ['start' => $start->format('Y-m-d H:i:s'), 'end' => $end->format('Y-m-d
 $summaryStmt = $pdo->prepare(
     'SELECT COUNT(*) AS order_count,
             COALESCE(SUM(CASE
-              WHEN o.order_status = "delivered"
+              WHEN o.payment_status NOT IN ("failed", "refunded") AND (o.order_status = "delivered"
                 OR (COALESCE(line_summary.item_count, 0) > 0 AND line_summary.delivered_items = line_summary.item_count)
-              THEN 1 ELSE 0 END), 0) AS delivered_count,
+              ) THEN 1 ELSE 0 END), 0) AS delivered_count,
             COALESCE(SUM(CASE
               WHEN o.order_status = "cancelled"
                 OR (COALESCE(line_summary.item_count, 0) > 0 AND line_summary.cancelled_items = line_summary.item_count)
               THEN 1 ELSE 0 END), 0) AS cancelled_count,
             COALESCE(SUM(CASE
               WHEN COALESCE(line_summary.item_count, 0) > 0 THEN line_summary.gmv
-              WHEN o.order_status <> "cancelled" THEN o.total_amount ELSE 0 END), 0) AS gmv,
+              WHEN o.order_status <> "cancelled" AND o.payment_status NOT IN ("failed", "refunded") THEN o.total_amount ELSE 0 END), 0) AS gmv,
             COALESCE(SUM(CASE
               WHEN COALESCE(line_summary.item_count, 0) > 0 THEN line_summary.delivered_revenue
-              WHEN o.order_status = "delivered" THEN o.total_amount ELSE 0 END), 0) AS delivered_revenue
+              WHEN o.order_status = "delivered" AND o.payment_status NOT IN ("failed", "refunded") THEN o.total_amount ELSE 0 END), 0) AS delivered_revenue
      FROM orders o
      LEFT JOIN (
        SELECT oi.order_id, COUNT(*) AS item_count,
               SUM(CASE WHEN CASE WHEN o.order_status = "cancelled" THEN "cancelled"
                                  ELSE COALESCE(sos.status, o.order_status) END <> "cancelled"
-                       THEN oi.total_price ELSE 0 END) AS gmv,
+                       AND o.payment_status NOT IN ("failed", "refunded") THEN oi.total_price ELSE 0 END) AS gmv,
               SUM(CASE WHEN CASE WHEN o.order_status = "cancelled" THEN "cancelled"
                                  ELSE COALESCE(sos.status, o.order_status) END = "delivered"
-                       THEN oi.total_price ELSE 0 END) AS delivered_revenue,
+                       AND o.payment_status NOT IN ("failed", "refunded") THEN oi.total_price ELSE 0 END) AS delivered_revenue,
               SUM(CASE WHEN CASE WHEN o.order_status = "cancelled" THEN "cancelled"
                                  ELSE COALESCE(sos.status, o.order_status) END = "delivered" THEN 1 ELSE 0 END) AS delivered_items,
               SUM(CASE WHEN CASE WHEN o.order_status = "cancelled" THEN "cancelled"
@@ -105,13 +105,14 @@ $shopStmt = $pdo->prepare(
        SELECT oi.seller_id,
               SUM(CASE WHEN CASE WHEN o.order_status = "cancelled" THEN "cancelled"
                                  ELSE COALESCE(sos.status, o.order_status) END <> "cancelled"
-                       THEN oi.total_price ELSE 0 END) AS shop_gmv,
+                       AND o.payment_status NOT IN ("failed", "refunded") THEN oi.total_price ELSE 0 END) AS shop_gmv,
               SUM(CASE WHEN CASE WHEN o.order_status = "cancelled" THEN "cancelled"
                                  ELSE COALESCE(sos.status, o.order_status) END = "delivered"
-                       THEN oi.total_price ELSE 0 END) AS delivered_revenue,
+                       AND o.payment_status NOT IN ("failed", "refunded") THEN oi.total_price ELSE 0 END) AS delivered_revenue,
               COUNT(DISTINCT o.id) AS order_count,
               COUNT(DISTINCT CASE WHEN CASE WHEN o.order_status = "cancelled" THEN "cancelled"
                                             ELSE COALESCE(sos.status, o.order_status) END = "delivered"
+                                  AND o.payment_status NOT IN ("failed", "refunded")
                                   THEN o.id END) AS delivered_count,
               COUNT(DISTINCT CASE WHEN CASE WHEN o.order_status = "cancelled" THEN "cancelled"
                                             ELSE COALESCE(sos.status, o.order_status) END = "cancelled"

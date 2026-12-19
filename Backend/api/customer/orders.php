@@ -201,6 +201,14 @@ if ($action === 'create' && $method === 'POST') {
         $paymentMethod = 'CREDIT_CARD';
     }
 
+    $platformSettings = get_platform_settings();
+    $allowedPayment = [
+        'COD' => (bool) $platformSettings['allow_cod'],
+        'BANK_TRANSFER' => (bool) $platformSettings['allow_bank'],
+        'CREDIT_CARD' => (bool) $platformSettings['allow_credit'],
+    ];
+    if (!($allowedPayment[$paymentMethod] ?? false)) json_error('Phương thức thanh toán hiện không được hỗ trợ.', 422);
+
     if (!is_array($items) || count($items) === 0 || !is_array($address)
         || !in_array($paymentMethod, ['COD', 'BANK_TRANSFER', 'CREDIT_CARD'], true)) {
         json_error('Thông tin giỏ hàng, địa chỉ nhận hàng hoặc phương thức thanh toán không hợp lệ.', 422);

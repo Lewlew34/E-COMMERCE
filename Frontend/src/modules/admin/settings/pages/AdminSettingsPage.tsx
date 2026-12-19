@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Settings, Database, Shield, CreditCard, Save, Server } from 'lucide-react';
 import { useToast } from '../../../../contexts/ToastContext';
+import { platformSettingsApi } from '../../../../api/platformSettingsApi';
 
 export const AdminSettingsPage: React.FC = () => {
   const { showToast } = useToast();
@@ -15,10 +16,32 @@ export const AdminSettingsPage: React.FC = () => {
   const [allowCod, setAllowCod] = useState(true);
   const [allowBank, setAllowBank] = useState(true);
   const [allowCredit, setAllowCredit] = useState(true);
+  const [connectionOk, setConnectionOk] = useState(false);
+  const [saving, setSaving] = useState(false);
 
-  const handleSave = (e: React.FormEvent) => {
+  useEffect(() => {
+    platformSettingsApi.get().then(settings => {
+      setPlatformName(settings.platformName);
+      setSupportHotline(settings.supportHotline);
+      setSupportEmail(settings.supportEmail);
+      setCommissionRate(settings.commissionRate);
+      setMaintenanceMode(settings.maintenanceMode);
+      setAllowCod(settings.allowCod);
+      setAllowBank(settings.allowBank);
+      setAllowCredit(settings.allowCredit);
+      setConnectionOk(settings.configured);
+      if (!settings.configured) showToast('Cần chạy migration platform_settings trước khi lưu cấu hình.', 'error');
+    }).catch(error => showToast(error instanceof Error ? error.message : 'Không tải được cấu hình.', 'error'));
+  }, []);
+
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    showToast('Đã lưu cấu hình hệ thống LHK Tech thành công!', 'success');
+    setSaving(true);
+    try {
+      await platformSettingsApi.update({ platformName, supportHotline, supportEmail, commissionRate, maintenanceMode, allowCod, allowBank, allowCredit });
+      showToast('Đã lưu cấu hình hệ thống LHK Tech thành công!', 'success');
+    } catch (error) { showToast(error instanceof Error ? error.message : 'Không lưu được cấu hình.', 'error'); }
+    finally { setSaving(false); }
   };
 
   return (
@@ -44,18 +67,18 @@ export const AdminSettingsPage: React.FC = () => {
             </div>
             <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-              Đã kết nối schema (techecommercedb)
+              {connectionOk ? 'API và database phản hồi' : 'Chưa xác nhận kết nối database'}
             </span>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-6 text-xs font-mono">
             <div>
               <div className="text-[10px] text-slate-400 uppercase">Database Name</div>
-              <div className="text-slate-800 font-bold mt-1">techecommercedb</div>
+              <div className="text-slate-800 font-bold mt-1">Theo cấu hình máy chủ</div>
             </div>
             <div>
               <div className="text-[10px] text-slate-400 uppercase">RDBMS Engine</div>
-              <div className="text-slate-800 font-bold mt-1">MySQL / MariaDB (Port 3306)</div>
+              <div className="text-slate-800 font-bold mt-1">MySQL / MariaDB</div>
             </div>
             <div>
               <div className="text-[10px] text-slate-400 uppercase">Configuration Source</div>
@@ -193,10 +216,11 @@ export const AdminSettingsPage: React.FC = () => {
         <div className="flex justify-end">
           <button
             type="submit"
+            disabled={!connectionOk || saving}
             className="flex items-center gap-2 px-6 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-medium text-xs shadow-xs transition-colors cursor-pointer"
           >
             <Save className="w-4 h-4" />
-            <span>Lưu Toàn Bộ Cấu Hình</span>
+            <span>{saving ? 'Đang lưu...' : 'Lưu Toàn Bộ Cấu Hình'}</span>
           </button>
         </div>
       </form>

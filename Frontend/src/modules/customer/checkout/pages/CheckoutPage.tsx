@@ -5,6 +5,7 @@ import { LocationPickerModal, type LocationResult } from '../../../../components
 import { useCart } from '../../../../contexts/CartContext';
 import { useAuth } from '../../../../contexts/AuthContext';
 import { API_BASE_URL, notifyUnauthorizedResponse } from '../../../../api';
+import { platformSettingsApi, type PlatformSettings } from '../../../../api/platformSettingsApi';
 
 interface CheckoutItem {
     variantId?: number;
@@ -598,6 +599,20 @@ export function CheckoutPage() {
     const [shippingMethod, setShippingMethod] = useState<ShippingMethodKey>('standard');
     const [isShippingExpanded, setIsShippingExpanded] = useState(true);
     const [paymentMethod, setPaymentMethod] = useState<'cod' | 'vietqr' | 'vnpay' | 'paypal'>('cod');
+    const [platformSettings, setPlatformSettings] = useState<PlatformSettings | null>(null);
+    const [platformSettingsError, setPlatformSettingsError] = useState('');
+    useEffect(() => {
+        platformSettingsApi.get().then(setPlatformSettings)
+            .catch(error => setPlatformSettingsError(error instanceof Error ? error.message : 'Không tải được phương thức thanh toán.'));
+    }, []);
+    const paymentAllowed = (method: typeof paymentMethod) => method === 'cod'
+        ? Boolean(platformSettings?.allowCod)
+        : method === 'paypal' ? Boolean(platformSettings?.allowCredit) : Boolean(platformSettings?.allowBank);
+    useEffect(() => {
+        if (!platformSettings || paymentAllowed(paymentMethod)) return;
+        const next = (['cod', 'vietqr', 'vnpay', 'paypal'] as const).find(paymentAllowed);
+        if (next) setPaymentMethod(next);
+    }, [platformSettings, paymentMethod]);
     const [loading, setLoading] = useState(false);
     const [verifyingPaypal, setVerifyingPaypal] = useState(false);
     const [confirmingVietqr, setConfirmingVietqr] = useState(false);
@@ -977,6 +992,7 @@ export function CheckoutPage() {
 
     const handleOrderSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
         e.preventDefault();
+        if (!platformSettings || platformSettings.maintenanceMode || !paymentAllowed(paymentMethod)) return;
         if (warehouseLoading || warehouseError || shopWarehouses.length === 0) return;
 
         if (loading || verifyingPaypal || confirmingVietqr) return;
@@ -1166,7 +1182,7 @@ export function CheckoutPage() {
 
     const cityOptions = [...new Set([...CITY_LIST, normalizedBuyerCity, shippingInfo.city].filter(Boolean))];
     const districtOptions = [...new Set([...(LOCATION_DATA[normalizedBuyerCity] || LOCATION_DATA[shippingInfo.city] || []), shippingInfo.district].filter(Boolean))];
-    const isSubmitDisabled = loading || warehouseLoading || Boolean(warehouseError) || shopWarehouses.length === 0 || verifyingPaypal || confirmingVietqr || checkoutItems.length === 0 || (couponCode !== '' && (!couponQuote || !selectedCoupon?.usable));
+    const isSubmitDisabled = loading || warehouseLoading || Boolean(warehouseError) || shopWarehouses.length === 0 || !platformSettings || Boolean(platformSettingsError) || platformSettings.maintenanceMode || !paymentAllowed(paymentMethod) || verifyingPaypal || confirmingVietqr || checkoutItems.length === 0 || (couponCode !== '' && (!couponQuote || !selectedCoupon?.usable));
 
     const getDynamicInputStyle = (fieldKey: string): React.CSSProperties => ({
         ...inputStyle,
@@ -1577,13 +1593,13 @@ export function CheckoutPage() {
                                 <span>Phương Thức Thanh Toán</span>
                             </h4>
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                                <label onClick={() => setPaymentMethod('cod')} style={getPaymentCardStyle(paymentMethod === 'cod')}>
+                                {platformSettings?.allowCod && <label onClick={() => setPaymentMethod('cod')} style={getPaymentCardStyle(paymentMethod === 'cod')}>
                                     <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                                         <input type="radio" checked={paymentMethod === 'cod'} onChange={() => setPaymentMethod('cod')} />
                                         <span style={{ fontSize: '14px', fontWeight: 600, color: '#0f172a' }}>Thanh toán khi nhận hàng (COD)</span>
                                     </div>
-                                </label>
-                                <label onClick={() => setPaymentMethod('vietqr')} style={getPaymentCardStyle(paymentMethod === 'vietqr')}>
+                                </label>}
+                                {platformSettings?.allowBank && <label onClick={() => setPaymentMethod('vietqr')} style={getPaymentCardStyle(paymentMethod === 'vietqr')}>
                                     <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                                         <input type="radio" checked={paymentMethod === 'vietqr'} onChange={() => setPaymentMethod('vietqr')} />
                                         <div>
@@ -1594,19 +1610,19 @@ export function CheckoutPage() {
                                     <span style={{ fontSize: '11px', fontWeight: 700, color: '#0f766e', backgroundColor: '#ccfbf1', padding: '2px 8px', borderRadius: '999px' }}>
                                         FR-65
                                     </span>
-                                </label>
-                                <label onClick={() => setPaymentMethod('vnpay')} style={getPaymentCardStyle(paymentMethod === 'vnpay')}>
+                                </label>}
+                                {platformSettings?.allowBank && <label onClick={() => setPaymentMethod('vnpay')} style={getPaymentCardStyle(paymentMethod === 'vnpay')}>
                                     <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                                         <input type="radio" checked={paymentMethod === 'vnpay'} onChange={() => setPaymentMethod('vnpay')} />
                                         <span style={{ fontSize: '14px', fontWeight: 600, color: '#0f172a' }}>VNPay QR Sandbox</span>
                                     </div>
-                                </label>
-                                <label onClick={() => setPaymentMethod('paypal')} style={getPaymentCardStyle(paymentMethod === 'paypal')}>
+                                </label>}
+                                {platformSettings?.allowCredit && <label onClick={() => setPaymentMethod('paypal')} style={getPaymentCardStyle(paymentMethod === 'paypal')}>
                                     <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                                         <input type="radio" checked={paymentMethod === 'paypal'} onChange={() => setPaymentMethod('paypal')} />
                                         <span style={{ fontSize: '14px', fontWeight: 600, color: '#0f172a' }}>PayPal Sandbox</span>
                                     </div>
-                                </label>
+                                </label>}
                             </div>
                         </div>
                     </div>
@@ -1663,7 +1679,7 @@ export function CheckoutPage() {
                             </div>
                         </div>
 
-                        {warehouseError && <p role="alert" style={{ color: '#dc2626' }}>{warehouseError}</p>}
+                        {(warehouseError || platformSettingsError || platformSettings?.maintenanceMode) && <p role="alert" style={{ color: '#dc2626' }}>{warehouseError || platformSettingsError || 'Hệ thống đang bảo trì.'}</p>}
                         <button
                             type="submit"
                             disabled={isSubmitDisabled}

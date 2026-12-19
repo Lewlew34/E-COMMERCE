@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Outlet, Link, useNavigate, useLocation } from 'react-router-dom';
 import {
   ShoppingCart,
@@ -30,6 +30,7 @@ import { TawkToChat } from '../components/common/TawkToChat';
 import { SupportChannelsWidget } from '../components/common/SupportChannelsWidget';
 import { MailchimpSubscribeForm } from '../components/common/MailchimpSubscribeForm';
 import { ChatNotificationLink } from '../modules/chat/components/ChatNotificationLink';
+import { platformSettingsApi } from '../api/platformSettingsApi';
 
 export const CustomerLayout: React.FC = () => {
   const { user, logout, isAdmin, isSeller } = useAuth();
@@ -39,6 +40,16 @@ export const CustomerLayout: React.FC = () => {
   const { openAuthModal } = useAuthModal();
   const [searchQuery, setSearchQuery] = useState('');
   const [showUserMenu, setShowUserMenu] = useState(false);
+  const [supportHotline, setSupportHotline] = useState('1900 8888');
+  const [supportEmail, setSupportEmail] = useState('hotro@lhktech.vn');
+  const [platformName, setPlatformName] = useState('LHK Tech Platform');
+  useEffect(() => {
+    platformSettingsApi.get().then(settings => {
+      setSupportHotline(settings.supportHotline);
+      setSupportEmail(settings.supportEmail);
+      setPlatformName(settings.platformName);
+    }).catch(() => {});
+  }, []);
   const navigate = useNavigate();
   const location = useLocation();
   const selectedCategory = new URLSearchParams(location.search).get('cat');
@@ -116,7 +127,7 @@ export const CustomerLayout: React.FC = () => {
               </Link>
             )}
             <span className="text-slate-400 hidden sm:inline">
-              Hotline hỗ trợ: <strong className="text-white">1900 8888</strong>
+              Hotline hỗ trợ: <strong className="text-white">{supportHotline}</strong>
             </span>
           </div>
         </div>
@@ -391,8 +402,9 @@ export const CustomerLayout: React.FC = () => {
               Sàn thương mại điện tử chuyên biệt các thiết bị công nghệ hàng đầu: Laptop gaming, PC đồ họa, Smartphone chính hãng và phụ kiện cao cấp.
             </p>
             <div className="text-xs text-slate-500">
-              Hotline hỗ trợ: <strong className="text-blue-400">1900 8888</strong> (8h00 - 21h30)
+              Hotline hỗ trợ: <strong className="text-blue-400">{supportHotline}</strong> (8h00 - 21h30)
             </div>
+            <a className="text-xs text-blue-400" href={`mailto:${supportEmail}`}>{supportEmail}</a>
           </div>
 
           <div>
@@ -434,7 +446,7 @@ export const CustomerLayout: React.FC = () => {
         </div>
 
         <div className="border-t border-slate-800 py-4 text-center text-xs text-slate-500">
-          © 2026 LHK Tech E-Commerce Platform. Xây dựng bằng React + TypeScript + Tailwind CSS.
+          © 2026 {platformName}. Xây dựng bằng React + TypeScript + Tailwind CSS.
         </div>
       </footer>
 

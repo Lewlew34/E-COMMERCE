@@ -4,6 +4,7 @@ import { adminMetricsApi } from '../../../../api';
 import type { AdminReport, AdminReportPeriod } from '../../../../api';
 import { formatCurrencyVN } from '../../../../utils/format';
 import { useToast } from '../../../../contexts/ToastContext';
+import { platformSettingsApi } from '../../../../api/platformSettingsApi';
 
 function localDateValue(): string {
   const date = new Date();
@@ -17,14 +18,16 @@ export const AdminReportsPage: React.FC = () => {
   const [report, setReport] = useState<AdminReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [commissionRate, setCommissionRate] = useState<number | null>(null);
   const { showToast } = useToast();
 
   useEffect(() => {
     let active = true;
     setLoading(true);
     setError('');
-    adminMetricsApi.getMetrics(period, date)
-      .then(data => { if (active) setReport(data); })
+    setReport(null);
+    Promise.all([adminMetricsApi.getMetrics(period, date), platformSettingsApi.get()])
+      .then(([data, settings]) => { if (active) { setReport(data); setCommissionRate(settings.commissionRate); } })
       .catch(loadError => {
         if (!active) return;
         const message = loadError instanceof Error ? loadError.message : 'Không tải được báo cáo.';
@@ -100,7 +103,7 @@ export const AdminReportsPage: React.FC = () => {
           <button
             type="button"
             onClick={exportCsv}
-            disabled={!report}
+            disabled={!report || loading || Boolean(error)}
             className="inline-flex items-center gap-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 px-3 py-2 rounded-lg text-xs font-semibold text-white transition-colors cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
@@ -123,6 +126,7 @@ export const AdminReportsPage: React.FC = () => {
             {[
               ['GMV toàn sàn', formatCurrencyVN(report.summary.gmv), 'Không gồm đơn hủy'],
               ['Doanh thu đơn đã giao', formatCurrencyVN(report.summary.delivered_revenue), `${report.summary.delivered_count} đơn hoàn tất`],
+              ['Hoa hồng dự kiến', formatCurrencyVN(report.summary.delivered_revenue * (commissionRate ?? 0) / 100), `Theo tỷ lệ ${commissionRate ?? 0}% đã cấu hình; chưa trừ hoàn tiền sau đối soát`],
               ['Số đơn hàng', report.summary.order_count.toLocaleString('vi-VN'), `${report.summary.cancelled_count} đơn hủy`],
               ['Khoảng thời gian', periodLabel, `${report.start.slice(0, 10)} — ${report.end_inclusive}`]
             ].map(([label, value, note]) => (

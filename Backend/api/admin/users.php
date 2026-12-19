@@ -6,7 +6,7 @@ require_once dirname(__DIR__, 2) . '/config/database.php';
 require_once dirname(__DIR__, 2) . '/core/response.php';
 require_once dirname(__DIR__, 2) . '/core/auth_guard.php';
 
-require_admin();
+$admin = require_admin();
 $pdo = get_db_connection();
 $method = $_SERVER['REQUEST_METHOD'];
 
@@ -21,6 +21,7 @@ if ($method === 'GET') {
 // 2. PATCH: Đổi trạng thái (active/banned) hoặc đổi vai trò (customer/staff/admin)
 if ($method === 'PATCH') {
     $id = require_positive_int($_GET['id'] ?? null, 'ID người dùng');
+    if ($id === (int) $admin['id']) json_error('Không thể tự đổi quyền hoặc trạng thái tài khoản đang đăng nhập.', 403);
     $body = get_json_body();
     $action = $_GET['action'] ?? '';
 
@@ -31,6 +32,11 @@ if ($method === 'PATCH') {
         }
         $stmt = $pdo->prepare('UPDATE users SET status = :status WHERE id = :id');
         $stmt->execute(['status' => $status, 'id' => $id]);
+        if ($stmt->rowCount() === 0) {
+            $check = $pdo->prepare('SELECT id FROM users WHERE id = :id');
+            $check->execute(['id' => $id]);
+            if (!$check->fetch()) json_error('Không tìm thấy người dùng.', 404);
+        }
         json_success(null, "Đã cập nhật trạng thái người dùng thành '$status'.");
     }
 
@@ -41,6 +47,11 @@ if ($method === 'PATCH') {
         }
         $stmt = $pdo->prepare('UPDATE users SET role = :role WHERE id = :id');
         $stmt->execute(['role' => $role, 'id' => $id]);
+        if ($stmt->rowCount() === 0) {
+            $check = $pdo->prepare('SELECT id FROM users WHERE id = :id');
+            $check->execute(['id' => $id]);
+            if (!$check->fetch()) json_error('Không tìm thấy người dùng.', 404);
+        }
         json_success(null, "Đã chuyển vai trò người dùng thành '$role'.");
     }
 

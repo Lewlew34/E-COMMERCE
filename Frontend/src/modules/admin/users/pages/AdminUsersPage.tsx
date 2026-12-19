@@ -1,26 +1,23 @@
 import React, { useState, useEffect } from 'react';
 import { Users, CheckCircle2, XCircle, Search, Filter } from 'lucide-react';
-import { DEMO_USERS } from '../../../../services/mockData/demoUsers';
 import { adminUserApi } from '../../../../api';
 import type { User, UserRole, UserStatus } from '../../../../types/auth.types';
 import { useToast } from '../../../../contexts/ToastContext';
 
 export const AdminUsersPage: React.FC = () => {
-  const [users, setUsers] = useState<User[]>(Object.values(DEMO_USERS));
+  const [users, setUsers] = useState<User[]>([]);
+  const [error, setError] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState<'ALL' | string>('ALL');
   const { showToast } = useToast();
 
   useEffect(() => {
+    setError('');
     adminUserApi.getUsers()
       .then(dbUsers => {
-        if (Array.isArray(dbUsers) && dbUsers.length > 0) {
-          setUsers(dbUsers);
-        }
+        setUsers(dbUsers);
       })
-      .catch(() => {
-        // Fallback về demo users nếu chưa đăng nhập admin trên PHP session
-      });
+      .catch(loadError => { setUsers([]); setError(loadError instanceof Error ? loadError.message : 'Không tải được người dùng.'); });
   }, []);
 
   const handleToggleStatus = async (id: string | number) => {
@@ -29,11 +26,10 @@ export const AdminUsersPage: React.FC = () => {
     const nextStatus: UserStatus = target.status === 'banned' ? 'active' : 'banned';
 
     try {
-      if (typeof id === 'number') {
-        await adminUserApi.updateUserStatus(id, nextStatus);
-      }
-    } catch {
-      // Offline fallback
+      await adminUserApi.updateUserStatus(Number(id), nextStatus);
+    } catch (updateError) {
+      showToast(updateError instanceof Error ? updateError.message : 'Không cập nhật được tài khoản.', 'error');
+      return;
     }
 
     setUsers(prev =>
@@ -47,11 +43,10 @@ export const AdminUsersPage: React.FC = () => {
     if (!target) return;
 
     try {
-      if (typeof id === 'number') {
-        await adminUserApi.updateUserRole(id, newRole);
-      }
-    } catch {
-      // Offline fallback
+      await adminUserApi.updateUserRole(Number(id), newRole);
+    } catch (updateError) {
+      showToast(updateError instanceof Error ? updateError.message : 'Không đổi được vai trò.', 'error');
+      return;
     }
 
     setUsers(prev =>
@@ -88,6 +83,8 @@ export const AdminUsersPage: React.FC = () => {
           </p>
         </div>
       </div>
+
+      {error && <div role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</div>}
 
       {/* Filter and Search Bar (Toolbar) */}
       <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
@@ -185,7 +182,7 @@ export const AdminUsersPage: React.FC = () => {
                     )}
                   </td>
                   <td className="py-3.5 px-4 text-slate-400 font-mono text-[11px]">
-                    {u.createdAt || '2026-01-01'}
+                    {u.createdAt || '—'}
                   </td>
                   <td className="py-3.5 pl-4 text-right">
                     <button

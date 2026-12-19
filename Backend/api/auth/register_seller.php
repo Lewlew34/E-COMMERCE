@@ -9,6 +9,7 @@ require_once dirname(__DIR__, 2) . '/core/auth_guard.php';
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     json_error('Phương thức yêu cầu không hợp lệ.', 405);
 }
+if ((int) get_platform_settings()['maintenance_mode'] === 1) json_error('Hệ thống đang bảo trì.', 503);
 
 $body = get_json_body();
 $name = trim((string) ($body['name'] ?? ''));

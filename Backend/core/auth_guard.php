@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/response.php';
 require_once dirname(__DIR__) . '/config/database.php';
+require_once __DIR__ . '/platform_settings.php';
 
 /**
  * Kiểm tra người dùng đã đăng nhập chưa
@@ -11,6 +12,9 @@ function require_auth(): array
 {
     if (empty($_SESSION['auth_user_id'])) {
         json_error('Vui lòng đăng nhập để tiếp tục.', 401);
+    }
+    if (($_SESSION['auth_role'] ?? 'customer') !== 'admin' && (int) get_platform_settings()['maintenance_mode'] === 1) {
+        json_error('Hệ thống đang bảo trì.', 503);
     }
     return [
         'id' => (int) $_SESSION['auth_user_id'],

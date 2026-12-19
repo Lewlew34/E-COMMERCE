@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { ShopLocationMap } from '../../../../components/map/ShopLocationMap';
 import { ShieldCheck, Sparkles, Navigation, CheckCircle2 } from 'lucide-react';
+import { platformSettingsApi } from '../../../../api/platformSettingsApi';
 
 export interface ShowroomConfig {
   name: string;
@@ -23,25 +24,12 @@ export const DEFAULT_SHOWROOM: ShowroomConfig = {
 };
 
 export const ShowroomPage: React.FC = () => {
-  const [showroom, setShowroom] = useState<ShowroomConfig>(() => {
-    try {
-      const saved = localStorage.getItem('lhk_main_showroom');
-      if (saved) return JSON.parse(saved);
-    } catch {}
-    return DEFAULT_SHOWROOM;
-  });
+  const [showroom, setShowroom] = useState<ShowroomConfig>(DEFAULT_SHOWROOM);
+  const [loadError, setLoadError] = useState('');
 
-  // Tự động lắng nghe nếu Admin cập nhật từ tab khác
   useEffect(() => {
-    const handleStorageChange = (e: StorageEvent) => {
-      if (e.key === 'lhk_main_showroom' && e.newValue) {
-        try {
-          setShowroom(JSON.parse(e.newValue));
-        } catch {}
-      }
-    };
-    window.addEventListener('storage', handleStorageChange);
-    return () => window.removeEventListener('storage', handleStorageChange);
+    platformSettingsApi.get().then(settings => { if (settings.showroom) setShowroom(settings.showroom); })
+      .catch(error => setLoadError(error instanceof Error ? error.message : 'Không tải được thông tin showroom.'));
   }, []);
 
   const openDirections = () => {
@@ -54,6 +42,7 @@ export const ShowroomPage: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-slate-50/70 py-8 sm:py-12">
+      {loadError && <p role="alert" className="mx-auto max-w-6xl px-4 text-sm text-red-700">{loadError}</p>}
       <div className="max-w-6xl mx-auto px-4 sm:px-6">
         {/* Header giới thiệu */}
         <div className="text-center max-w-3xl mx-auto mb-10">

@@ -1,14 +1,22 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Tags, PlusCircle, Trash2, Layers, Sparkles, FolderTree, Image as ImageIcon, X } from 'lucide-react';
-import { productService } from '../../../../services/storageService';
+import { adminCatalogApi } from '../../../../api/admin/adminCatalogApi';
 import type { Category, Brand } from '../../../../types/ecommerce.types';
 import { useToast } from '../../../../contexts/ToastContext';
 
+const slugify = (value: string) => value.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+
 export const AdminCategoriesPage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'categories' | 'brands'>('categories');
-  const [categories, setCategories] = useState<Category[]>(productService.getCategories());
-  const [brands, setBrands] = useState<Brand[]>(productService.getBrands());
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [brands, setBrands] = useState<Brand[]>([]);
   const { showToast } = useToast();
+  const load = async () => {
+    const [nextCategories, nextBrands] = await Promise.all([adminCatalogApi.getCategories(), adminCatalogApi.getBrands()]);
+    setCategories(nextCategories);
+    setBrands(nextBrands);
+  };
+  useEffect(() => { void load().catch(error => showToast(error instanceof Error ? error.message : 'Không tải được danh mục.', 'error')); }, []);
 
   // Modal State for adding new Category
   const [showCatModal, setShowCatModal] = useState(false);
@@ -23,23 +31,24 @@ export const AdminCategoriesPage: React.FC = () => {
   const [brandSlug, setBrandSlug] = useState('');
   const [brandLogo, setBrandLogo] = useState('');
 
-  const handleAddCategory = (e: React.FormEvent) => {
+  const handleAddCategory = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!catName.trim()) {
       showToast('Vui lòng nhập tên danh mục!', 'error');
       return;
     }
-    const slug = catSlug.trim() || catName.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-    const newCategory: Category = {
-      id: Date.now(),
+    const slug = catSlug.trim() || slugify(catName);
+    const newCategory: Omit<Category, 'id'> = {
       name: catName,
       slug,
       parentId: catParentId ? Number(catParentId) : null,
       description: catDesc || 'Thiết bị công nghệ cao cấp',
     };
-    const updated = [...categories, newCategory];
-    setCategories(updated);
-    showToast(`Đã thêm danh mục "${catName}" vào CSDL TechEcommerceDB!`, 'success');
+    try {
+      await adminCatalogApi.createCategory(newCategory);
+      await load();
+      showToast(`Đã thêm danh mục "${catName}".`, 'success');
+    } catch (error) { showToast(error instanceof Error ? error.message : 'Không thêm được danh mục.', 'error'); return; }
     setShowCatModal(false);
     setCatName('');
     setCatSlug('');
@@ -47,36 +56,37 @@ export const AdminCategoriesPage: React.FC = () => {
     setCatDesc('');
   };
 
-  const handleAddBrand = (e: React.FormEvent) => {
+  const handleAddBrand = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!brandName.trim()) {
       showToast('Vui lòng nhập tên thương hiệu!', 'error');
       return;
     }
-    const slug = brandSlug.trim() || brandName.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-    const newBrand: Brand = {
-      id: Date.now(),
+    const slug = brandSlug.trim() || slugify(brandName);
+    const newBrand: Omit<Brand, 'id'> = {
       name: brandName,
       slug,
-      logo: brandLogo.trim() || 'https://images.unsplash.com/photo-1550745165-9bc0b252726f?w=100',
+      logo: brandLogo.trim(),
     };
-    const updated = [...brands, newBrand];
-    setBrands(updated);
-    showToast(`Đã thêm thương hiệu "${brandName}" vào CSDL TechEcommerceDB!`, 'success');
+    try {
+      await adminCatalogApi.createBrand(newBrand);
+      await load();
+      showToast(`Đã thêm thương hiệu "${brandName}".`, 'success');
+    } catch (error) { showToast(error instanceof Error ? error.message : 'Không thêm được thương hiệu.', 'error'); return; }
     setShowBrandModal(false);
     setBrandName('');
     setBrandSlug('');
     setBrandLogo('');
   };
 
-  const handleDeleteCategory = (id: number) => {
-    setCategories(prev => prev.filter(c => c.id !== id));
-    showToast('Đã xóa danh mục!', 'info');
+  const handleDeleteCategory = async (id: number) => {
+    try { await adminCatalogApi.deleteCategory(id); await load(); showToast('Đã xóa danh mục!', 'info'); }
+    catch (error) { showToast(error instanceof Error ? error.message : 'Không xóa được danh mục.', 'error'); }
   };
 
-  const handleDeleteBrand = (id: number) => {
-    setBrands(prev => prev.filter(b => b.id !== id));
-    showToast('Đã xóa thương hiệu!', 'info');
+  const handleDeleteBrand = async (id: number) => {
+    try { await adminCatalogApi.deleteBrand(id); await load(); showToast('Đã xóa thương hiệu!', 'info'); }
+    catch (error) { showToast(error instanceof Error ? error.message : 'Không xóa được thương hiệu.', 'error'); }
   };
 
   return (

@@ -1,7 +1,9 @@
 import { OrderDetailPage } from '../modules/customer/orders/pages/OrderDetailPage';
-import React from 'react';
-import { Routes, Route, Navigate } from 'react-router-dom';
+import React, { useEffect, useState } from 'react';
+import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { ProtectedRoute } from './ProtectedRoute';
+import { useAuth } from '../contexts/AuthContext';
+import { platformSettingsApi } from '../api/platformSettingsApi';
 
 // Layouts
 import { CustomerLayout } from '../layouts/CustomerLayout';
@@ -46,6 +48,20 @@ import { SellerAnalyticsPage } from '../modules/seller/analytics/pages/SellerAna
 import { VoucherManagePage } from '../modules/vouchers/VoucherManagePage';
 
 export const AppRoutes: React.FC = () => {
+  const { user } = useAuth();
+  const location = useLocation();
+  const [maintenance, setMaintenance] = useState(false);
+  useEffect(() => {
+    let active = true;
+    const refresh = () => platformSettingsApi.get().then(settings => { if (active) setMaintenance(settings.maintenanceMode); }).catch(() => {});
+    void refresh();
+    const timer = window.setInterval(refresh, 30000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, []);
+  const authPage = ['/login', '/forgot-password'].includes(location.pathname);
+  if (maintenance && user?.role?.toLowerCase() !== 'admin' && !authPage) {
+    return <main className="min-h-screen flex items-center justify-center p-8 text-center text-slate-700" role="status">Hệ thống đang bảo trì. Vui lòng quay lại sau.</main>;
+  }
   return (
     <Routes>
       {/* 1. XÁC THỰC CÔNG KHAI (AUTH ROUTES) */}

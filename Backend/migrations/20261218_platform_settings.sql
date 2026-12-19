@@ -1,0 +1,15 @@
+CREATE TABLE IF NOT EXISTS platform_settings (
+  id TINYINT UNSIGNED NOT NULL PRIMARY KEY,
+  platform_name VARCHAR(255) NOT NULL DEFAULT 'LHK Tech Platform',
+  support_hotline VARCHAR(50) NOT NULL DEFAULT '1900 8888',
+  support_email VARCHAR(255) NOT NULL DEFAULT 'hotro@lhktech.vn',
+  commission_rate DECIMAL(5,2) NOT NULL DEFAULT 5.00,
+  maintenance_mode TINYINT(1) NOT NULL DEFAULT 0,
+  allow_cod TINYINT(1) NOT NULL DEFAULT 1,
+  allow_bank TINYINT(1) NOT NULL DEFAULT 1,
+  allow_credit TINYINT(1) NOT NULL DEFAULT 1,
+  showroom_json JSON NULL,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+INSERT IGNORE INTO platform_settings (id) VALUES (1);
