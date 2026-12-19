@@ -413,7 +413,9 @@ export const CustomerOrdersPage: React.FC = () => {
         ...(Array.isArray(primaryList) ? primaryList : []),
         ...(Array.isArray(fallbackList) ? fallbackList : [])
       ];
-      localOrders = mergedRaw.map((item, idx) => mapLocalOrderToOrder(item, idx, cancelledCodes));
+      localOrders = mergedRaw
+        .filter((item) => !/cod|thanh toán khi nhận hàng/i.test(String(item?.paymentMethod || item?.method || '')))
+        .map((item, idx) => mapLocalOrderToOrder(item, idx, cancelledCodes));
     } catch (err) {
       console.error('Lỗi đọc đơn hàng local:', err);
     }

@@ -1103,7 +1103,7 @@ export function CheckoutPage() {
                 date: new Date().toISOString()
             };
 
-            saveLocalOrderSnapshot(orderData);
+            if (paymentMethod !== 'cod') saveLocalOrderSnapshot(orderData);
 
             if (paymentMethod === 'vietqr') {
                 const qrRes = await fetch(`${API_BASE}/seller/vietqr_payment.php?action=create`, {
@@ -1172,7 +1172,7 @@ export function CheckoutPage() {
             }
 
             await refreshCart();
-            navigate(`/order-success?vnp_ResponseCode=00&vnp_TxnRef=${encodeURIComponent(orderCode)}`);
+            navigate(`/order-success?payment=cod&orderCode=${encodeURIComponent(orderCode)}`, { state: { order: orderData } });
         } catch (error: any) {
             console.error('Lỗi đặt hàng:', error);
             alert(error?.message || 'Có lỗi xảy ra khi tạo đơn hàng!');

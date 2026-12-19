@@ -351,6 +351,10 @@ export const addressService = {
 // 5. WISHLIST (Mapped to wishlists)
 // ==========================================
 export const wishlistService = {
+  removeUser(userId: number): void {
+    const stored = getStored<Array<{ userId: number; productId: number }>>(STORAGE_KEYS.WISHLIST, []);
+    setStored(STORAGE_KEYS.WISHLIST, stored.filter(item => item.userId !== userId));
+  },
   getProductIds(userId: number = 1): number[] {
     const stored = getStored<Array<{ userId: number; productId: number }>>(STORAGE_KEYS.WISHLIST, []);
     return stored.filter(w => w.userId === userId).map(w => w.productId);

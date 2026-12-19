@@ -1,6 +1,7 @@
 import { useAuth } from './AuthContext';
 import React, { createContext, useContext, useState, useEffect, type ReactNode } from 'react';
 import { wishlistService } from '../services/storageService';
+import { customerWishlistApi } from '../api/customer/customerWishlistApi';
 import { useToast } from './ToastContext';
 
 interface WishlistContextType {
@@ -20,22 +21,34 @@ export const WishlistProvider: React.FC<{ children: ReactNode }> = ({ children }
   const { showToast } = useToast();
 
   useEffect(() => {
-    const refresh = () => setStoredWishlist({ userId, ids: userId ? wishlistService.getProductIds(userId) : [] });
-    refresh();
-    window.addEventListener('storage', refresh);
-    return () => window.removeEventListener('storage', refresh);
-  }, [userId]);
+    let active = true;
+    if (!userId) {
+      setStoredWishlist({ userId: 0, ids: [] });
+      return;
+    }
+    const refresh = async () => {
+      try {
+        const legacyIds = wishlistService.getProductIds(userId);
+        for (const productId of legacyIds) await customerWishlistApi.add(productId);
+        const ids = await customerWishlistApi.getProductIds();
+        if (active) setStoredWishlist({ userId, ids });
+        if (legacyIds.length) wishlistService.removeUser(userId);
+      } catch (error) {
+        if (active) showToast(error instanceof Error ? error.message : 'Không thể tải mục yêu thích.', 'error');
+      }
+    };
+    void refresh();
+    return () => { active = false; };
+  }, [userId, showToast]);
 
   const toggleWishlist = (productId: number, productName?: string) => {
     if (!userId) return;
-    const isAdded = wishlistService.toggle(productId, userId);
-    setStoredWishlist({ userId, ids: wishlistService.getProductIds(userId) });
-
-    if (isAdded) {
-      showToast(productName ? `Đã lưu "${productName}" vào mục yêu thích!` : 'Đã thêm vào mục yêu thích!', 'success');
-    } else {
-      showToast('Đã bỏ khỏi mục yêu thích', 'info');
-    }
+    const isAdded = !wishlistIds.includes(productId);
+    const request = isAdded ? customerWishlistApi.add(productId) : customerWishlistApi.remove(productId);
+    void request.then(async () => {
+      setStoredWishlist({ userId, ids: await customerWishlistApi.getProductIds() });
+      showToast(isAdded ? (productName ? `Đã lưu "${productName}" vào mục yêu thích!` : 'Đã thêm vào mục yêu thích!') : 'Đã bỏ khỏi mục yêu thích', isAdded ? 'success' : 'info');
+    }).catch(error => showToast(error instanceof Error ? error.message : 'Không thể cập nhật mục yêu thích.', 'error'));
   };
 
   const isInWishlist = (productId: number): boolean => {

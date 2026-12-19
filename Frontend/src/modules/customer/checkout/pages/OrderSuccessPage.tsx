@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useSearchParams, useNavigate, useLocation } from 'react-router-dom';
 import { CheckCircle2, ShoppingBag, Package, Truck } from 'lucide-react';
+import { customerOrderApi } from '../../../../api/customer/customerOrderApi';
 
 interface OrderItem {
   name: string;
@@ -555,6 +556,23 @@ export const OrderSuccessPage: React.FC = () => {
       !paymentParam &&
       (!vnpResponseCode || vnpResponseCode === '00');
     const isCodOrder = (paymentParam || '').toLowerCase() === 'cod';
+
+    if (isCodOrder && orderCodeParam) {
+      let active = true;
+      if (stateOrder) {
+        setOrderData(mapRawOrderToViewModel(stateOrder, { orderCode: orderCodeParam, paymentParam }));
+        setLoading(false);
+      }
+      void customerOrderApi.getMyOrders().then(orders => {
+        if (!active) return;
+        const order = orders.find(item => String(item.orderCode) === orderCodeParam);
+        if (order) setOrderData(mapRawOrderToViewModel(order, { orderCode: orderCodeParam, paymentParam }));
+        else if (!stateOrder) setOrderData(null);
+      }).catch(() => {
+        if (active && !stateOrder) setOrderData(null);
+      }).finally(() => { if (active) setLoading(false); });
+      return () => { active = false; };
+    }
 
     const matchedSource =
       stateOrder || findMatchingStoredOrder(orderCodeParam, txnIdParam);
