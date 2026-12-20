@@ -9,6 +9,7 @@ interface AuthContextType {
   loading: boolean;
   setAuthenticatedUser: (user: User) => void;
   logout: () => Promise<void>;
+  refreshSession: () => Promise<void>;
   isAdmin: boolean;
   isSeller: boolean;
   isCustomer: boolean;
@@ -16,63 +17,92 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+const clearLegacyStorage = () => {
+  try {
+    sessionStorage.removeItem('tech_store_session_user');
+    localStorage.removeItem('tech_store_user');
+    localStorage.removeItem('techmart_auth_user');
+    localStorage.removeItem('currentUser');
+    localStorage.removeItem('user');
+    localStorage.removeItem('auth_user');
+  } catch {
+    // Storage may be unavailable; session validation still runs against the server.
+  }
+};
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const sessionRevision = useRef(0);
 
+  const verifySession = async (showSpinner = false) => {
+    const requestRevision = sessionRevision.current;
+    if (showSpinner) setLoading(true);
+    clearLegacyStorage();
+
+    try {
+      const serverUser = await authApi.getMe();
+      if (requestRevision === sessionRevision.current) {
+        setUser(serverUser ?? null);
+      }
+    } catch {
+      if (requestRevision === sessionRevision.current) {
+        setUser(null);
+      }
+    } finally {
+      if (requestRevision === sessionRevision.current) {
+        setLoading(false);
+      }
+    }
+  };
+
   useEffect(() => {
     let active = true;
-    const requestRevision = sessionRevision.current;
-
-    // Remove legacy client-side identities. The PHP session is the source of truth.
-    try {
-      sessionStorage.removeItem('tech_store_session_user');
-      localStorage.removeItem('tech_store_user');
-      localStorage.removeItem('techmart_auth_user');
-      localStorage.removeItem('currentUser');
-      localStorage.removeItem('user');
-      localStorage.removeItem('auth_user');
-    } catch {
-      // Storage may be unavailable; session validation still runs against the server.
-    }
-
-    authApi.getMe()
-      .then(serverUser => {
-        if (active && requestRevision === sessionRevision.current) setUser(serverUser);
-      })
-      .catch(() => {
-        if (active && requestRevision === sessionRevision.current) setUser(null);
-      })
-      .finally(() => {
-        if (active && requestRevision === sessionRevision.current) setLoading(false);
-      });
+    void verifySession(true);
 
     const handleUnauthorized = () => {
+      if (!active) return;
       sessionRevision.current += 1;
+      clearLegacyStorage();
       setUser(null);
       setLoading(false);
     };
+
+    const handlePageShow = (event: PageTransitionEvent) => {
+      if (!active) return;
+      if (event.persisted) {
+        void verifySession(false);
+      }
+    };
+
     window.addEventListener('auth:unauthorized', handleUnauthorized);
+    window.addEventListener('pageshow', handlePageShow);
 
     return () => {
       active = false;
       window.removeEventListener('auth:unauthorized', handleUnauthorized);
+      window.removeEventListener('pageshow', handlePageShow);
     };
   }, []);
 
   const setAuthenticatedUser = (authenticatedUser: User) => {
     sessionRevision.current += 1;
+    clearLegacyStorage();
     setUser(authenticatedUser);
     setLoading(false);
   };
 
   const logout = async () => {
     sessionRevision.current += 1;
+    clearLegacyStorage();
     setUser(null);
     setLoading(false);
-    // Keep the UI signed out, but let the caller report if the server session remains.
-    await authApi.logout();
+    try {
+      await authApi.logout();
+    } catch {
+      // UI is already signed out; verify server state to avoid stale session.
+      await verifySession(false);
+    }
   };
 
   const currentRole = user?.role ? String(user.role).toLowerCase() : null;
@@ -89,6 +119,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         loading,
         setAuthenticatedUser,
         logout,
+        refreshSession: () => verifySession(false),
         isAdmin,
         isSeller,
         isCustomer,

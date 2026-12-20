@@ -1,20 +1,21 @@
 import React, { useState, useEffect } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
-import { 
-  Star, 
-  ShieldCheck, 
-  Truck, 
-  RotateCcw, 
-  CheckCircle2, 
-  ShoppingCart, 
-  Zap, 
-  Heart, 
-  Share2, 
-  Cpu, 
+import {
+  Star,
+  ShieldCheck,
+  Truck,
+  RotateCcw,
+  CheckCircle2,
+  ShoppingCart,
+  Zap,
+  Heart,
+  Share2,
+  Cpu,
   ChevronRight,
   Minus,
   Plus,
-  MessageCircle
+  MessageCircle,
+  Store
 } from 'lucide-react';
 import { productService } from '../../../../services/storageService';
 import { catalogApi } from '../../../../api';
@@ -27,6 +28,22 @@ import { useAuth } from '../../../../contexts/AuthContext';
 import { useAuthModal } from '../../../../contexts/AuthModalContext';
 import { usePageMeta } from '../../../../hooks/usePageMeta';
 
+type ProductWithShop = Product & {
+  shopLogo?: string;
+  shopAvatar?: string;
+  shopSlug?: string;
+  shopRating?: number;
+  shopProductCount?: number;
+  shop?: {
+    id?: number | string;
+    name?: string;
+    logo?: string;
+    slug?: string;
+    rating?: number;
+    productCount?: number;
+  };
+};
+
 export const ProductDetailPage: React.FC = () => {
   const { slug, id } = useParams<{ slug?: string; id?: string }>();
   const navigate = useNavigate();
@@ -36,16 +53,17 @@ export const ProductDetailPage: React.FC = () => {
   const { user, isAdmin, isSeller } = useAuth();
   const { openAuthModal } = useAuthModal();
 
-  const [product, setProduct] = useState<Product | null>(null);
+  const [product, setProduct] = useState<ProductWithShop | null>(null);
   const [selectedVariant, setSelectedVariant] = useState<ProductVariant | null>(null);
   const [quantity, setQuantity] = useState<number>(1);
   const [activeImage, setActiveImage] = useState<string>('');
 
-  // Cập nhật động SEO Meta Tags, Canonical và Open Graph (Facebook/Zalo)
   usePageMeta({
     title: product ? `${product.name} | LHK Tech` : 'Chi tiết sản phẩm công nghệ | LHK Tech',
-    description: product 
-      ? (product.description ? product.description.replace(/<[^>]*>?/gm, '').slice(0, 160) : `Mua ${product.name} chính hãng giá ưu đãi nhất tại LHK Tech. Bảo hành chu đáo, giao hàng nhanh.`)
+    description: product
+      ? (product.description
+          ? product.description.replace(/<[^>]*>?/gm, '').slice(0, 160)
+          : `Mua ${product.name} chính hãng giá ưu đãi nhất tại LHK Tech. Bảo hành chu đáo, giao hàng nhanh.`)
       : 'Sản phẩm công nghệ cao cấp tại LHK Tech',
     canonical: product?.slug ? `${window.location.origin}/product/${product.slug}` : undefined,
     url: product?.slug ? `${window.location.origin}/product/${product.slug}` : window.location.href,
@@ -66,23 +84,27 @@ export const ProductDetailPage: React.FC = () => {
 
     catalogApi.getProductDetail(rawKey).then(apiProduct => {
       if (!active) return;
-      const foundProduct = apiProduct || (isNumeric ? productService.getById(Number(rawKey)) : productService.getBySlug(rawKey)) || productService.getAll()[0];
+      const foundProduct =
+        apiProduct ||
+        (isNumeric ? productService.getById(Number(rawKey)) : productService.getBySlug(rawKey)) ||
+        productService.getAll()[0];
       if (foundProduct) {
-        setProduct(foundProduct);
+        setProduct(foundProduct as ProductWithShop);
         if (foundProduct.variants && foundProduct.variants.length > 0) {
           setSelectedVariant(foundProduct.variants[0]);
           setActiveImage(foundProduct.variants[0].image);
         }
-        // Chuẩn hóa URL: Nếu vào bằng ID mà sản phẩm đã có slug, chuyển sang URL slug thân thiện
         if (isNumeric && foundProduct.slug && foundProduct.slug !== rawKey) {
           navigate(`/product/${foundProduct.slug}`, { replace: true });
         }
       }
     }).catch(() => {
       if (!active) return;
-      const fallback = (isNumeric ? productService.getById(Number(rawKey)) : productService.getBySlug(rawKey)) || productService.getAll()[0];
+      const fallback =
+        (isNumeric ? productService.getById(Number(rawKey)) : productService.getBySlug(rawKey)) ||
+        productService.getAll()[0];
       if (fallback) {
-        setProduct(fallback);
+        setProduct(fallback as ProductWithShop);
         if (fallback.variants && fallback.variants.length > 0) {
           setSelectedVariant(fallback.variants[0]);
           setActiveImage(fallback.variants[0].image);
@@ -110,6 +132,16 @@ export const ProductDetailPage: React.FC = () => {
       ? Math.round(((selectedVariant.compareAtPrice - selectedVariant.price) / selectedVariant.compareAtPrice) * 100)
       : 0
   );
+
+  const shopKey = product.shop?.slug || product.shopSlug || product.shop?.id || product.sellerId;
+  const shopName = (product.shop?.name || product.shopName || '').trim() || (shopKey ? `Gian hàng #${shopKey}` : '');
+  const hasShopFromDb = Boolean((product.shop?.name || product.shopName || '').trim() || shopKey);
+  const shopLogo = product.shop?.logo || product.shopLogo || product.shopAvatar || '';
+  const shopUrl = shopKey
+    ? `/shop/${encodeURIComponent(String(shopKey))}${shopName ? `?shop=${encodeURIComponent(shopName)}` : ''}`
+    : '/catalog';
+  const shopRating = product.shop?.rating ?? product.shopRating;
+  const shopProductCount = product.shop?.productCount ?? product.shopProductCount;
 
   const handleVariantChange = (variant: ProductVariant) => {
     setSelectedVariant(variant);
@@ -175,7 +207,6 @@ export const ProductDetailPage: React.FC = () => {
 
   return (
     <div className="max-w-7xl mx-auto px-4 py-6 space-y-6">
-      {/* Admin / Seller Quick Return Management Banner */}
       {(isAdmin || isSeller) && (
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-2xl bg-slate-900 text-white shadow-lg border border-slate-800">
           <div className="flex items-center gap-2.5 text-xs">
@@ -223,14 +254,13 @@ export const ProductDetailPage: React.FC = () => {
 
       {/* 2. Main Product Info Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 bg-white rounded-3xl border border-slate-200/90 p-6 md:p-8 shadow-xs">
-        
         {/* Left: Image Gallery (5 cols) */}
         <div className="lg:col-span-5 space-y-4">
           <div className="relative aspect-square rounded-2xl overflow-hidden bg-slate-50 border border-slate-100 flex items-center justify-center group">
-            <img 
-              src={activeImage} 
-              alt={product.name} 
-              className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105" 
+            <img
+              src={activeImage}
+              alt={product.name}
+              className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
             />
             {discountPercent > 0 && (
               <div className="absolute top-3 left-3 bg-red-600 text-white text-[11px] font-black px-2.5 py-1 rounded-lg shadow-md">
@@ -238,18 +268,18 @@ export const ProductDetailPage: React.FC = () => {
               </div>
             )}
             <div className="absolute top-3 right-3 flex items-center gap-2">
-              <button 
+              <button
                 onClick={handleToggleWishlist}
                 className={`w-9 h-9 rounded-full flex items-center justify-center transition-all shadow-md ${
-                  isFavorite 
-                    ? 'bg-red-500 text-white' 
+                  isFavorite
+                    ? 'bg-red-500 text-white'
                     : 'bg-white/90 text-slate-600 hover:text-red-500 hover:bg-white'
                 }`}
                 title={isFavorite ? 'Bỏ yêu thích' : 'Lưu vào yêu thích'}
               >
                 <Heart className={`w-4 h-4 ${isFavorite ? 'fill-current' : ''}`} />
               </button>
-              <button 
+              <button
                 onClick={handleShare}
                 className="w-9 h-9 rounded-full bg-white/90 text-slate-600 hover:text-blue-600 hover:bg-white flex items-center justify-center transition-all shadow-md"
                 title="Chia sẻ sản phẩm"
@@ -259,15 +289,14 @@ export const ProductDetailPage: React.FC = () => {
             </div>
           </div>
 
-          {/* Thumbnail list from variants */}
           <div className="flex items-center gap-3 overflow-x-auto pb-2">
             {product.variants.map((variant) => (
               <button
                 key={variant.id}
                 onClick={() => handleVariantChange(variant)}
                 className={`relative w-16 h-16 rounded-xl overflow-hidden border-2 transition-all shrink-0 cursor-pointer ${
-                  selectedVariant.id === variant.id 
-                    ? 'border-blue-600 ring-2 ring-blue-500/30' 
+                  selectedVariant.id === variant.id
+                    ? 'border-blue-600 ring-2 ring-blue-500/30'
                     : 'border-slate-200 hover:border-slate-300 opacity-70 hover:opacity-100'
                 }`}
               >
@@ -276,7 +305,6 @@ export const ProductDetailPage: React.FC = () => {
             ))}
           </div>
 
-          {/* Value Assurance Badges */}
           <div className="grid grid-cols-2 gap-3 pt-4 border-t border-slate-100 text-[11px] text-slate-600">
             <div className="flex items-center gap-2 p-2.5 rounded-xl bg-slate-50">
               <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
@@ -300,7 +328,6 @@ export const ProductDetailPage: React.FC = () => {
         {/* Right: Product Actions & Specs (7 cols) */}
         <div className="lg:col-span-7 flex flex-col justify-between space-y-6">
           <div className="space-y-4">
-            {/* Brand & SKU */}
             <div className="flex items-center justify-between">
               <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-50 text-blue-700 text-xs font-bold uppercase tracking-wider">
                 <Cpu className="w-3.5 h-3.5" />
@@ -311,12 +338,10 @@ export const ProductDetailPage: React.FC = () => {
               </div>
             </div>
 
-            {/* Product Title */}
             <h1 className="text-xl md:text-2xl font-black text-slate-900 tracking-tight leading-snug">
               {product.name}
             </h1>
 
-            {/* Ratings & Social Proof */}
             <div className="flex items-center gap-4 text-xs">
               <div className="flex items-center gap-1 text-amber-500 font-bold">
                 <Star className="w-4 h-4 fill-amber-500" />
@@ -329,7 +354,6 @@ export const ProductDetailPage: React.FC = () => {
               </div>
             </div>
 
-            {/* Pricing Box */}
             <div className="p-4 rounded-2xl bg-gradient-to-r from-slate-900 to-indigo-950 text-white flex flex-wrap items-center justify-between gap-4 shadow-md">
               <div>
                 <div className="text-[11px] text-slate-400 font-medium">Giá bán niêm yết TechMart</div>
@@ -360,7 +384,6 @@ export const ProductDetailPage: React.FC = () => {
               )}
             </div>
 
-            {/* Variant Selector (Mapped to product_variants) */}
             <div className="space-y-3 pt-2">
               <div className="flex items-center justify-between text-xs font-bold text-slate-700">
                 <span>Chọn Phiên Bản & Cấu Hình:</span>
@@ -402,7 +425,6 @@ export const ProductDetailPage: React.FC = () => {
               </div>
             </div>
 
-            {/* Quantity Selector & Stock Info */}
             <div className="flex items-center gap-6 pt-3">
               <span className="text-xs font-bold text-slate-700">Số lượng mua:</span>
               <div className="flex items-center border border-slate-300 rounded-xl overflow-hidden bg-slate-50">
@@ -430,7 +452,6 @@ export const ProductDetailPage: React.FC = () => {
             </div>
           </div>
 
-          {/* Action CTAs */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4 border-t border-slate-100">
             <button
               onClick={handleAddToCart}
@@ -450,22 +471,92 @@ export const ProductDetailPage: React.FC = () => {
               <span>Mua ngay - Giao hỏa tốc 2H</span>
             </button>
           </div>
+
           {product.sellerId && !isSeller && !isAdmin && (
             <Link
               to={`/customer/messages?sellerId=${product.sellerId}`}
               className="flex w-full items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-slate-50 px-5 py-3 text-xs font-bold text-slate-700 transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
             >
               <MessageCircle className="h-4 w-4" />
-              Liên hệ shop {product.shopName ? `· ${product.shopName}` : ''}
+              Liên hệ shop {shopName ? `· ${shopName}` : ''}
             </Link>
           )}
         </div>
       </div>
 
+      {/* 2.5 Shop Info Card (chỉ hiện khi có shop từ DB/API) */}
+      {hasShopFromDb && (
+        <section
+          aria-label="Thông tin gian hàng"
+          className="bg-white rounded-3xl border border-slate-200/90 p-5 md:p-6 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-5"
+        >
+          <div className="flex items-center gap-4 min-w-0">
+            <Link
+              to={shopUrl}
+              title={`Vào trang bán hàng của ${shopName}`}
+              className="w-16 h-16 rounded-full border border-slate-200 bg-slate-50 overflow-hidden shrink-0 flex items-center justify-center hover:ring-2 hover:ring-blue-500 transition-all"
+            >
+              {shopLogo ? (
+                <img src={shopLogo} alt={shopName} className="w-full h-full object-cover" />
+              ) : (
+                <span className="text-lg font-black text-blue-600 uppercase">
+                  {shopName.slice(0, 2)}
+                </span>
+              )}
+            </Link>
+
+            <div className="min-w-0 space-y-1">
+              <div className="flex items-center gap-2 flex-wrap">
+                <Link
+                  to={shopUrl}
+                  className="text-base font-black text-slate-900 hover:text-blue-600 transition-colors truncate"
+                >
+                  {shopName}
+                </Link>
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-bold border border-emerald-200">
+                  <Store className="w-3 h-3" /> Gian hàng chính hãng
+                </span>
+              </div>
+
+              <div className="flex items-center gap-4 text-xs text-slate-500 flex-wrap">
+                {typeof shopRating === 'number' && (
+                  <span>
+                    Đánh giá: <strong className="text-slate-800">{shopRating.toFixed(1)}</strong>
+                  </span>
+                )}
+                {typeof shopProductCount === 'number' && (
+                  <span>
+                    Sản phẩm: <strong className="text-slate-800">{shopProductCount}</strong>
+                  </span>
+                )}
+                <span>Bấm vào logo hoặc tên shop để xem toàn bộ gian hàng</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3 shrink-0">
+            {product.sellerId && !isSeller && !isAdmin && (
+              <Link
+                to={`/customer/messages?sellerId=${product.sellerId}`}
+                className="px-4 py-2.5 rounded-xl border border-blue-200 bg-blue-50/70 hover:bg-blue-100 text-blue-700 font-bold text-xs flex items-center gap-1.5 transition-colors"
+              >
+                <MessageCircle className="w-4 h-4" />
+                <span>Chat ngay</span>
+              </Link>
+            )}
+            <Link
+              to={shopUrl}
+              className="px-4 py-2.5 rounded-xl border border-slate-300 hover:border-blue-600 hover:text-blue-600 text-slate-700 font-bold text-xs flex items-center gap-1.5 transition-colors"
+            >
+              <Store className="w-4 h-4" />
+              <span>Xem Shop</span>
+            </Link>
+          </div>
+        </section>
+      )}
+
       {/* 3. Tech Specifications & Description Section */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-        
-        {/* Left: Detailed Description (7 cols) */}
         <div className="lg:col-span-7 bg-white rounded-3xl border border-slate-200/90 p-6 md:p-8 space-y-4 shadow-xs">
           <h3 className="text-base font-bold text-slate-900 border-b border-slate-100 pb-3 flex items-center gap-2">
             <span>Đặc Điểm Nổi Bật & Đánh Giá Chi Tiết</span>
@@ -486,7 +577,6 @@ export const ProductDetailPage: React.FC = () => {
           </div>
         </div>
 
-        {/* Right: Technical Specifications Table (5 cols) */}
         <div className="lg:col-span-5 bg-white rounded-3xl border border-slate-200/90 p-6 md:p-8 space-y-4 shadow-xs h-fit">
           <h3 className="text-base font-bold text-slate-900 border-b border-slate-100 pb-3 flex items-center gap-2">
             <Cpu className="w-4 h-4 text-blue-600" />

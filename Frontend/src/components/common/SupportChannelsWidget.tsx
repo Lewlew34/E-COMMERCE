@@ -1,8 +1,5 @@
 import React, { useState } from 'react';
 import { MessageCircle, X, ExternalLink, Headphones } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
-import { useAuth } from '../../contexts/AuthContext';
-import { useAuthModal } from '../../contexts/AuthModalContext';
 
 const SUPPORT_CHANNELS = {
   zaloUrl: import.meta.env.VITE_ZALO_URL?.trim() || 'https://zalo.me/0900000000',
@@ -12,23 +9,6 @@ const SUPPORT_CHANNELS = {
 
 export const SupportChannelsWidget: React.FC = () => {
   const [isOpen, setIsOpen] = useState(false);
-  const { user, isAdmin, isSeller } = useAuth();
-  const { openAuthModal } = useAuthModal();
-  const navigate = useNavigate();
-
-  const handleOpenInternalChat = () => {
-    setIsOpen(false);
-    if (!user) {
-      openAuthModal(
-        'Chat trực tuyến với cửa hàng',
-        'Vui lòng đăng nhập tài khoản khách hàng để trò chuyện trực tiếp với gian hàng.'
-      );
-      return;
-    }
-    if (!isSeller && !isAdmin) {
-      navigate('/customer/messages');
-    }
-  };
 
   return (
     <div className="fixed bottom-24 sm:bottom-20 right-4 sm:right-6 z-40 flex flex-col items-end gap-2.5">
@@ -75,17 +55,6 @@ export const SupportChannelsWidget: React.FC = () => {
               <span>Messenger</span>
               <ExternalLink className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
             </a>
-
-            {!isSeller && !isAdmin && (
-              <button
-                type="button"
-                onClick={handleOpenInternalChat}
-                className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-900 font-semibold transition-colors cursor-pointer"
-              >
-                <span>Chat nội bộ</span>
-                <MessageCircle className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-              </button>
-            )}
           </div>
         </div>
       )}

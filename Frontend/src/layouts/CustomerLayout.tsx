@@ -18,7 +18,8 @@ import {
   Package,
   Store,
   MessageCircle,
-  History
+  History,
+  X
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
@@ -43,6 +44,7 @@ export const CustomerLayout: React.FC = () => {
   const [supportHotline, setSupportHotline] = useState('1900 8888');
   const [supportEmail, setSupportEmail] = useState('hotro@lhktech.vn');
   const [platformName, setPlatformName] = useState('LHK Tech Platform');
+
   useEffect(() => {
     platformSettingsApi.get().then(settings => {
       setSupportHotline(settings.supportHotline);
@@ -50,16 +52,57 @@ export const CustomerLayout: React.FC = () => {
       setPlatformName(settings.platformName);
     }).catch(() => {});
   }, []);
+
   const navigate = useNavigate();
   const location = useLocation();
-  const selectedCategory = new URLSearchParams(location.search).get('cat');
-  const navClass = (active: boolean) => 'flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-2 transition-colors focus-visible:outline-2 focus-visible:outline-blue-600 ' + (active ? 'bg-blue-100 text-blue-700 font-bold shadow-sm' : 'hover:bg-blue-50 hover:text-blue-700');
+  const searchParams = new URLSearchParams(location.search);
+  const selectedCategory = searchParams.get('cat');
+
+  useEffect(() => {
+    const urlQuery = new URLSearchParams(location.search).get('q') ?? '';
+    setSearchQuery(urlQuery);
+  }, [location.search]);
+
+  const navClass = (active: boolean) =>
+    'flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-2 transition-colors focus-visible:outline-2 focus-visible:outline-blue-600 ' +
+    (active ? 'bg-blue-100 text-blue-700 font-bold shadow-sm' : 'hover:bg-blue-50 hover:text-blue-700');
+
+  const navigateCatalogWithQuery = (rawQuery: string) => {
+    const nextParams = new URLSearchParams(location.search);
+    const trimmed = rawQuery.trim();
+
+    if (trimmed) {
+      nextParams.set('q', trimmed);
+    } else {
+      nextParams.delete('q');
+    }
+
+    const queryString = nextParams.toString();
+    const targetUrl = queryString ? `/catalog?${queryString}` : '/catalog';
+
+    if (location.pathname + location.search !== targetUrl) {
+      navigate(targetUrl);
+    }
+  };
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
-    const trimmedQuery = searchQuery.trim();
-    if (trimmedQuery) {
-      navigate(`/catalog?q=${encodeURIComponent(trimmedQuery)}`);
+    navigateCatalogWithQuery(searchQuery);
+  };
+
+  const handleSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const nextValue = e.target.value;
+    setSearchQuery(nextValue);
+
+    if (nextValue.trim() === '' && location.pathname === '/catalog') {
+      navigateCatalogWithQuery('');
+    }
+  };
+
+  const handleClearSearch = () => {
+    setSearchQuery('');
+    if (location.pathname === '/catalog') {
+      navigateCatalogWithQuery('');
     }
   };
 
@@ -108,7 +151,6 @@ export const CustomerLayout: React.FC = () => {
             </span>
           </div>
 
-          {/* Direct Portal Return Button for Admin / Seller when inspecting store */}
           <div className="flex items-center gap-3">
             {isAdmin && (
               <Link
@@ -147,27 +189,39 @@ export const CustomerLayout: React.FC = () => {
 
           {/* Search Bar */}
           <form onSubmit={handleSearch} className="flex-1 max-w-xl hidden md:block">
-            <div className="relative">
+            <div className="relative flex items-center">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 pointer-events-none" />
               <input
                 type="text"
                 value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
+                onChange={handleSearchChange}
                 placeholder="Tìm laptop gaming, iPhone 16, card đồ họa RTX, bàn phím cơ..."
-                className="w-full pl-10 pr-24 py-2.5 rounded-full border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm transition-all shadow-inner"
+                className="w-full pl-10 pr-28 py-2.5 rounded-full border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm transition-all shadow-inner"
               />
-              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
-              <button
-                type="submit"
-                className="absolute right-1.5 top-1.5 px-4 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-full text-xs font-semibold shadow transition-colors"
-              >
-                Tìm kiếm
-              </button>
+              <div className="absolute right-1.5 flex items-center gap-1">
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={handleClearSearch}
+                    aria-label="Xóa từ khóa tìm kiếm"
+                    title="Xóa từ khóa"
+                    className="w-7 h-7 rounded-full bg-slate-200/80 hover:bg-slate-300 text-slate-700 flex items-center justify-center transition-colors cursor-pointer"
+                  >
+                    <X className="w-4 h-4 stroke-[2.5]" />
+                  </button>
+                )}
+                <button
+                  type="submit"
+                  className="px-4 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-full text-xs font-semibold shadow transition-colors cursor-pointer"
+                >
+                  Tìm kiếm
+                </button>
+              </div>
             </div>
           </form>
 
           {/* Right Action Icons */}
           <div className="flex items-center gap-3">
-            {/* Yêu thích */}
             <Link
               to="/wishlist"
               onClick={handleWishlistClick}
@@ -189,7 +243,6 @@ export const CustomerLayout: React.FC = () => {
               <ChatNotificationLink isSeller={false} />
             )}
 
-            {/* Giỏ hàng */}
             <Link
               to="/cart"
               onClick={handleCartClick}
@@ -209,7 +262,6 @@ export const CustomerLayout: React.FC = () => {
 
             <div className="h-6 w-px bg-slate-200 mx-1 hidden sm:block" />
 
-            {/* Tài khoản */}
             {user ? (
               <div className="relative flex items-center gap-1">
                 <Link
@@ -450,7 +502,6 @@ export const CustomerLayout: React.FC = () => {
         </div>
       </footer>
 
-      {/* Keep the local product assistant separate from the live shop inbox. */}
       <AIChatWidget />
       <TawkToChat />
       <SupportChannelsWidget />

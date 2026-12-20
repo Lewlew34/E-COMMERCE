@@ -1,21 +1,21 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { 
-  Flame, 
-  Sparkles, 
-  Clock, 
-  ShieldCheck, 
-  Truck, 
-  Headphones, 
-  ArrowRight, 
-  Star, 
-  Cpu, 
-  Laptop, 
-  Smartphone, 
-  Monitor, 
+import {
+  Flame,
+  Sparkles,
+  Clock,
+  ShieldCheck,
+  Truck,
+  Headphones,
+  ArrowRight,
+  Star,
+  Cpu,
+  Laptop,
+  Smartphone,
+  Monitor,
   CheckCircle2,
   Heart,
-  ShoppingCart
+  ShoppingCart,
 } from 'lucide-react';
 import { productService } from '../../../../services/storageService';
 import { formatCurrencyVN } from '../../../../utils/format';
@@ -27,11 +27,35 @@ import { usePageMeta } from '../../../../hooks/usePageMeta';
 import type { Product } from '../../../../types/ecommerce.types';
 import { catalogApi } from '../../../../api/common/catalogApi';
 
+type ProductWithMedia = Product & {
+  thumbnail?: string | null;
+};
+
+const FALLBACK_IMAGE = '/logo-lhk-tech.png';
+
+const getProductThumbnail = (product: Product): string | undefined =>
+  (product as ProductWithMedia).thumbnail ?? undefined;
+
+const parseDateMs = (raw?: string | null): number | null => {
+  if (!raw) return null;
+  const normalized = raw.includes('T') ? raw : raw.replace(' ', 'T');
+  const ts = Date.parse(normalized);
+  return Number.isFinite(ts) ? ts : null;
+};
+
+const handleImgError = (e: React.SyntheticEvent<HTMLImageElement>, fallbackSrc?: string) => {
+  const img = e.currentTarget;
+  if (img.dataset.fallbackApplied === '1') return;
+  img.dataset.fallbackApplied = '1';
+  img.src = fallbackSrc && fallbackSrc !== img.src ? fallbackSrc : FALLBACK_IMAGE;
+};
+
 export const CustomerHomePage: React.FC = () => {
   usePageMeta({
     title: 'LHK Tech - Sàn Thương Mại Điện Tử Đồ Công Nghệ Uy Tín',
-    description: 'Chuyên cung cấp Laptop gaming, MacBook, Điện thoại flagship, Màn hình đồ họa và Linh kiện PC chính hãng giá tốt nhất với dịch vụ bảo hành chu đáo.',
-    image: '/logo-lhk-tech.png',
+    description:
+      'Chuyên cung cấp Laptop gaming, MacBook, Điện thoại flagship, Màn hình đồ họa và Linh kiện PC chính hãng giá tốt nhất với dịch vụ bảo hành chu đáo.',
+    image: FALLBACK_IMAGE,
     type: 'website',
   });
 
@@ -42,7 +66,10 @@ export const CustomerHomePage: React.FC = () => {
 
   const handleToggleWishlist = (productId: number, productName?: string) => {
     if (!user) {
-      openAuthModal('Danh sách yêu thích', 'Vui lòng đăng nhập hoặc đăng ký tài khoản để lưu sản phẩm vào danh sách yêu thích của bạn.');
+      openAuthModal(
+        'Danh sách yêu thích',
+        'Vui lòng đăng nhập hoặc đăng ký tài khoản để lưu sản phẩm vào danh sách yêu thích của bạn.'
+      );
       return;
     }
     toggleWishlist(productId, productName);
@@ -50,7 +77,10 @@ export const CustomerHomePage: React.FC = () => {
 
   const handleAddToCart = (variantId: number, quantity: number = 1) => {
     if (!user) {
-      openAuthModal('Giỏ hàng', 'Vui lòng đăng nhập hoặc đăng ký tài khoản để thêm sản phẩm công nghệ này vào giỏ hàng.');
+      openAuthModal(
+        'Giỏ hàng',
+        'Vui lòng đăng nhập hoặc đăng ký tài khoản để thêm sản phẩm công nghệ này vào giỏ hàng.'
+      );
       return;
     }
     addToCart(variantId, quantity);
@@ -62,91 +92,124 @@ export const CustomerHomePage: React.FC = () => {
   const [featuredProducts, setFeaturedProducts] = useState<Product[]>([]);
   const [catalogError, setCatalogError] = useState('');
   const [loading, setLoading] = useState<boolean>(true);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   const categories = productService.getCategories();
   const brands = productService.getBrands();
 
   useEffect(() => {
+    let active = true;
+
     const loadProducts = async () => {
       setLoading(true);
-      // Gọi PHP Backend API
+      setCatalogError('');
       try {
         const [apiProducts, newest, topSelling, featured] = await Promise.all([
           catalogApi.getProducts(8),
           catalogApi.getProducts(8, 'newest'),
           catalogApi.getProducts(8, 'best_selling'),
-          catalogApi.getProducts(8, 'newest', true)
+          catalogApi.getProducts(8, 'newest', true),
         ]);
+        if (!active) return;
         setProducts(apiProducts);
         setNewProducts(newest);
         setBestSellers(topSelling.filter(product => (product.soldCount || 0) > 0));
         setFeaturedProducts(featured);
       } catch {
-        setCatalogError('Không thể tải sản phẩm từ cơ sở dữ liệu.');
+        if (active) {
+          setCatalogError('Không thể tải sản phẩm từ cơ sở dữ liệu.');
+        }
+      } finally {
+        if (active) {
+          setLoading(false);
+        }
       }
-      setLoading(false);
     };
 
     loadProducts();
+    return () => {
+      active = false;
+    };
   }, []);
 
-  const flashSaleProducts = products.filter(p => p.isFlashSale);
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
 
-  const renderRankedSection = (title: string, list: Product[], showSales = false) => list.length > 0 && (
-    <section className="max-w-7xl mx-auto px-4 mt-10">
-      <div className="flex items-center justify-between mb-5">
-        <h2 className="text-lg font-black text-slate-900">{title}</h2>
-        <Link to="/catalog" className="text-xs font-bold text-blue-600 hover:underline">Xem tất cả</Link>
-      </div>
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        {list.map(product => <Link key={product.id} to={`/product/${product.slug}`} className="rounded-2xl border border-slate-200 bg-white p-3 hover:border-blue-500">
-          <img src={product.variants[0]?.image || ''} alt={product.name} className="w-full aspect-square object-cover rounded-xl bg-slate-50" />
-          <div className="mt-2 text-xs font-bold text-slate-900 line-clamp-2">{product.name}</div>
-          <div className="mt-1 text-sm font-bold text-blue-600">{formatCurrencyVN(product.variants[0]?.price || 0)}</div>
-          {showSales && <div className="mt-1 text-xs text-slate-500">Đã bán {product.soldCount}</div>}
-        </Link>)}
-      </div>
-    </section>
+  const flashSaleProducts = useMemo(
+    () => products.filter(p => Boolean(p.isFlashSale)),
+    [products]
   );
 
-  // Flash Sale Countdown Timer synchronized with active sales
-  const [timeLeft, setTimeLeft] = useState({ hours: 5, minutes: 42, seconds: 18 });
-
-  useEffect(() => {
-    const calcTime = () => {
-      const activeSaleWithEnd = flashSaleProducts.find(p => p.flashSaleEndTime);
-      if (activeSaleWithEnd?.flashSaleEndTime) {
-        const diffMs = Math.max(0, new Date(activeSaleWithEnd.flashSaleEndTime).getTime() - Date.now());
-        const hours = Math.floor(diffMs / (1000 * 60 * 60));
-        const minutes = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
-        const seconds = Math.floor((diffMs % (1000 * 60)) / 1000);
-        return { hours, minutes, seconds };
-      }
-      return null;
-    };
-
-    const initial = calcTime();
-    if (initial) setTimeLeft(initial);
-
-    const timer = setInterval(() => {
-      const calculated = calcTime();
-      if (calculated) {
-        setTimeLeft(calculated);
-      } else {
-        setTimeLeft(prev => {
-          if (prev.seconds > 0) return { ...prev, seconds: prev.seconds - 1 };
-          if (prev.minutes > 0) return { ...prev, minutes: 59, seconds: 59 };
-          if (prev.hours > 0) return { hours: prev.hours - 1, minutes: 59, seconds: 59 };
-          return prev;
-        });
-      }
-    }, 1000);
-    return () => clearInterval(timer);
+  const flashSaleEndMs = useMemo(() => {
+    const timestamps = flashSaleProducts
+      .map(p => parseDateMs(p.flashSaleEndTime))
+      .filter((ts): ts is number => ts !== null && ts > Date.now());
+    return timestamps.length > 0 ? Math.min(...timestamps) : null;
   }, [flashSaleProducts]);
+
+  const timeLeft = useMemo(() => {
+    if (!flashSaleEndMs) {
+      return { hours: 0, minutes: 0, seconds: 0 };
+    }
+    const diffMs = Math.max(0, flashSaleEndMs - nowMs);
+    return {
+      hours: Math.floor(diffMs / (1000 * 60 * 60)),
+      minutes: Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60)),
+      seconds: Math.floor((diffMs % (1000 * 60)) / 1000),
+    };
+  }, [flashSaleEndMs, nowMs]);
+
+  const renderRankedSection = (title: string, list: Product[], showSales = false) =>
+    list.length > 0 && (
+      <section className="max-w-7xl mx-auto px-4 mt-10">
+        <div className="flex items-center justify-between mb-5">
+          <h2 className="text-lg font-black text-slate-900">{title}</h2>
+          <Link to="/catalog" className="text-xs font-bold text-blue-600 hover:underline">
+            Xem tất cả
+          </Link>
+        </div>
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+          {list.map(product => {
+            const thumb = getProductThumbnail(product);
+            const primaryImg = product.variants[0]?.image || thumb || FALLBACK_IMAGE;
+            return (
+              <Link
+                key={product.id}
+                to={`/product/${product.slug || product.id}`}
+                className="rounded-2xl border border-slate-200 bg-white p-3 hover:border-blue-500 transition-colors"
+              >
+                <img
+                  src={primaryImg}
+                  alt={product.name}
+                  onError={e => handleImgError(e, thumb)}
+                  className="w-full aspect-square object-cover rounded-xl bg-slate-50"
+                />
+                <div className="mt-2 text-xs font-bold text-slate-900 line-clamp-2">{product.name}</div>
+                <div className="mt-1 text-sm font-bold text-blue-600">
+                  {formatCurrencyVN(product.variants[0]?.price || 0)}
+                </div>
+                {showSales && (
+                  <div className="mt-1 text-xs text-slate-500">Đã bán {product.soldCount ?? 0}</div>
+                )}
+              </Link>
+            );
+          })}
+        </div>
+      </section>
+    );
 
   return (
     <div className="space-y-10 pb-12">
-      {catalogError && <p role="alert" className="max-w-7xl mx-auto px-4 text-sm text-red-600">{catalogError}</p>}
+      {catalogError && (
+        <p role="alert" className="max-w-7xl mx-auto px-4 text-sm text-red-600">
+          {catalogError}
+        </p>
+      )}
+
       {/* 1. Hero Promotional Banner */}
       <section className="max-w-7xl mx-auto px-4 pt-4">
         <div className="relative rounded-3xl bg-gradient-to-r from-slate-950 via-slate-900 to-indigo-950 text-white p-8 md:p-12 overflow-hidden shadow-2xl border border-slate-800">
@@ -244,7 +307,7 @@ export const CustomerHomePage: React.FC = () => {
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5">
-          {categories.map((cat) => (
+          {categories.map(cat => (
             <Link
               key={cat.id}
               to={`/catalog?cat=${cat.slug}`}
@@ -302,15 +365,17 @@ export const CustomerHomePage: React.FC = () => {
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {flashSaleProducts.map((p) => {
+              {flashSaleProducts.map(p => {
                 const v = p.variants[0];
-                const discountPercent = p.flashSaleDiscountPercent ?? (
-                  v?.compareAtPrice && v.compareAtPrice > v.price
-                    ? Math.round(((v.compareAtPrice - v.price) / v.compareAtPrice) * 100)
-                    : 15
-                );
-                const salePrice = p.flashSalePrice ?? v?.price ?? 0;
-                const origPrice = p.flashSaleOriginalPrice ?? v?.compareAtPrice ?? (salePrice > 0 ? Math.round(salePrice / (1 - discountPercent / 100)) : 0);
+                const salePrice = Number(p.flashSalePrice ?? v?.price ?? 0);
+                const origPrice = Number(p.flashSaleOriginalPrice ?? v?.compareAtPrice ?? 0);
+                const discountPercent =
+                  p.flashSaleDiscountPercent ??
+                  (origPrice > salePrice && origPrice > 0
+                    ? Math.round(((origPrice - salePrice) / origPrice) * 100)
+                    : 0);
+                const thumb = getProductThumbnail(p);
+                const primaryImg = v?.image || thumb || FALLBACK_IMAGE;
 
                 return (
                   <div
@@ -319,12 +384,21 @@ export const CustomerHomePage: React.FC = () => {
                   >
                     <div>
                       <div className="relative rounded-xl overflow-hidden mb-3 aspect-video bg-slate-100">
-                        <img src={v?.image || ''} alt={p.name} className="w-full h-full object-cover" />
-                        <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-red-600 text-white text-[11px] font-black uppercase tracking-wider shadow">
-                          -{discountPercent}%
-                        </span>
+                        <img
+                          src={primaryImg}
+                          alt={p.name}
+                          onError={e => handleImgError(e, thumb)}
+                          className="w-full h-full object-cover"
+                        />
+                        {discountPercent > 0 && (
+                          <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-red-600 text-white text-[11px] font-black uppercase tracking-wider shadow">
+                            -{discountPercent}%
+                          </span>
+                        )}
                       </div>
-                      <div className="text-[11px] text-slate-400 font-semibold uppercase">{p.brand?.name}</div>
+                      <div className="text-[11px] text-slate-400 font-semibold uppercase">
+                        {p.brand?.name}
+                      </div>
                       <Link
                         to={`/product/${p.slug || p.id}`}
                         className="text-xs font-bold text-slate-900 line-clamp-2 mt-0.5 hover:text-blue-600 block"
@@ -338,7 +412,7 @@ export const CustomerHomePage: React.FC = () => {
                         <span className="text-base font-black text-red-600">
                           {formatCurrencyVN(salePrice)}
                         </span>
-                        {origPrice > 0 && origPrice > salePrice && (
+                        {origPrice > salePrice && (
                           <span className="text-xs text-slate-400 line-through">
                             {formatCurrencyVN(origPrice)}
                           </span>
@@ -346,6 +420,16 @@ export const CustomerHomePage: React.FC = () => {
                       </div>
 
                       <div className="mt-3 flex items-center justify-between gap-2">
+                        {v?.id ? (
+                          <button
+                            type="button"
+                            onClick={() => handleAddToCart(v.id, 1)}
+                            className="px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-xs cursor-pointer transition-colors"
+                            title="Thêm vào giỏ"
+                          >
+                            + Giỏ
+                          </button>
+                        ) : null}
                         <Link
                           to={`/product/${p.slug || p.id}`}
                           className="flex-1 py-2 text-center rounded-xl bg-red-600 hover:bg-red-500 text-white font-bold text-xs shadow-xs"
@@ -364,6 +448,7 @@ export const CustomerHomePage: React.FC = () => {
 
       {renderRankedSection('Sản phẩm mới', newProducts)}
       {renderRankedSection('Sản phẩm bán chạy', bestSellers, true)}
+
       {/* 5. Featured Tech Products with Specs Filter */}
       <section className="max-w-7xl mx-auto px-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6">
@@ -372,7 +457,9 @@ export const CustomerHomePage: React.FC = () => {
               <span className="w-2.5 h-6 bg-blue-600 rounded-full inline-block"></span>
               Sản Phẩm Công Nghệ Nổi Bật
             </h2>
-            <p className="text-xs text-slate-500 mt-0.5">Top thiết bị cấu hình mạnh, bảo hành chính hãng</p>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Top thiết bị cấu hình mạnh, bảo hành chính hãng
+            </p>
           </div>
           <Link to="/catalog" className="text-xs font-bold text-blue-600 hover:underline">
             Xem toàn bộ sản phẩm →
@@ -380,12 +467,16 @@ export const CustomerHomePage: React.FC = () => {
         </div>
 
         {loading ? (
-          <div className="text-center py-12 text-slate-400 text-sm font-medium">Đang tải sản phẩm từ hệ thống...</div>
+          <div className="text-center py-12 text-slate-400 text-sm font-medium">
+            Đang tải sản phẩm từ hệ thống...
+          </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
-            {featuredProducts.map((p) => {
+            {featuredProducts.map(p => {
               const v = p.variants[0];
               const isFav = isInWishlist(p.id);
+              const thumb = getProductThumbnail(p);
+              const primaryImg = v?.image || thumb || FALLBACK_IMAGE;
 
               return (
                 <div
@@ -395,14 +486,18 @@ export const CustomerHomePage: React.FC = () => {
                   <div>
                     <div className="relative rounded-xl overflow-hidden mb-3 aspect-square bg-slate-50">
                       <img
-                        src={v?.image || ''}
+                        src={primaryImg}
                         alt={p.name}
+                        onError={e => handleImgError(e, thumb)}
                         className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                       />
                       <button
+                        type="button"
                         onClick={() => handleToggleWishlist(p.id, p.name)}
-                        className={`absolute top-2 right-2 w-7 h-7 rounded-full flex items-center justify-center transition-colors shadow ${
-                          isFav ? 'bg-red-500 text-white' : 'bg-white/90 text-slate-500 hover:text-red-500 hover:bg-white'
+                        className={`absolute top-2 right-2 w-7 h-7 rounded-full flex items-center justify-center transition-colors shadow cursor-pointer ${
+                          isFav
+                            ? 'bg-red-500 text-white'
+                            : 'bg-white/90 text-slate-500 hover:text-red-500 hover:bg-white'
                         }`}
                         title={isFav ? 'Bỏ yêu thích' : 'Lưu yêu thích'}
                       >
@@ -413,7 +508,9 @@ export const CustomerHomePage: React.FC = () => {
                       </span>
                     </div>
 
-                    <div className="text-[11px] text-blue-600 font-bold uppercase">{p.brand?.name}</div>
+                    <div className="text-[11px] text-blue-600 font-bold uppercase">
+                      {p.brand?.name}
+                    </div>
                     <Link
                       to={`/product/${p.slug || p.id}`}
                       className="text-xs font-bold text-slate-900 line-clamp-2 mt-0.5 group-hover:text-blue-600 transition-colors block"
@@ -421,13 +518,16 @@ export const CustomerHomePage: React.FC = () => {
                       {p.name}
                     </Link>
 
-                    {/* Rating */}
                     <div className="flex items-center gap-1.5 mt-2.5">
                       <div className="flex items-center text-amber-400">
                         <Star className="w-3.5 h-3.5 fill-amber-400" />
-                        <span className="text-xs font-bold text-slate-800 ml-1">{p.rating || 5.0}</span>
+                        <span className="text-xs font-bold text-slate-800 ml-1">
+                          {p.rating || 5.0}
+                        </span>
                       </div>
-                      <span className="text-[11px] text-slate-400">({p.reviewCount || 99} đánh giá)</span>
+                      <span className="text-[11px] text-slate-400">
+                        ({p.reviewCount || 99} đánh giá)
+                      </span>
                     </div>
                   </div>
 
@@ -474,11 +574,13 @@ export const CustomerHomePage: React.FC = () => {
             <h2 className="text-base font-black text-slate-900">
               Thương Hiệu Công Nghệ Hàng Đầu
             </h2>
-            <p className="text-xs text-slate-500 mt-1">Đối tác phân phối trực tiếp và bảo hành chính hãng</p>
+            <p className="text-xs text-slate-500 mt-1">
+              Đối tác phân phối trực tiếp và bảo hành chính hãng
+            </p>
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-7 gap-4">
-            {brands.map((brand) => (
+            {brands.map(brand => (
               <Link
                 key={brand.id}
                 to={`/catalog?q=${encodeURIComponent(brand.name)}`}
@@ -487,6 +589,7 @@ export const CustomerHomePage: React.FC = () => {
                 <img
                   src={brand.logo}
                   alt={brand.name}
+                  onError={e => handleImgError(e)}
                   className="w-12 h-12 object-cover rounded-full mb-2 filter grayscale group-hover:grayscale-0 transition-all"
                 />
                 <span className="text-xs font-bold text-slate-700 group-hover:text-blue-600">

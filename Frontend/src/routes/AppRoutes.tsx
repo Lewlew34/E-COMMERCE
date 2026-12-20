@@ -1,4 +1,3 @@
-import { OrderDetailPage } from '../modules/customer/orders/pages/OrderDetailPage';
 import React, { useEffect, useState } from 'react';
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { ProtectedRoute } from './ProtectedRoute';
@@ -27,6 +26,7 @@ import { CheckoutPage } from '../modules/customer/checkout/pages/CheckoutPage';
 import { OrderSuccessPage } from '../modules/customer/checkout/pages/OrderSuccessPage';
 import { OrderFailedPage } from '../modules/customer/checkout/pages/OrderFailedPage';
 import { CustomerOrdersPage } from '../modules/customer/orders/pages/CustomerOrdersPage';
+import { OrderDetailPage } from '../modules/customer/orders/pages/OrderDetailPage';
 import { WishlistPage } from '../modules/customer/wishlist/pages/WishlistPage';
 import { ChatInboxPage } from '../modules/chat/pages/ChatInboxPage';
 import { ShowroomPage } from '../modules/customer/showroom/pages/ShowroomPage';
@@ -51,17 +51,33 @@ export const AppRoutes: React.FC = () => {
   const { user } = useAuth();
   const location = useLocation();
   const [maintenance, setMaintenance] = useState(false);
+
   useEffect(() => {
     let active = true;
-    const refresh = () => platformSettingsApi.get().then(settings => { if (active) setMaintenance(settings.maintenanceMode); }).catch(() => {});
+    const refresh = () =>
+      platformSettingsApi
+        .get()
+        .then(settings => {
+          if (active) setMaintenance(settings.maintenanceMode);
+        })
+        .catch(() => {});
     void refresh();
     const timer = window.setInterval(refresh, 30000);
-    return () => { active = false; window.clearInterval(timer); };
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
   }, []);
+
   const authPage = ['/login', '/forgot-password'].includes(location.pathname);
   if (maintenance && user?.role?.toLowerCase() !== 'admin' && !authPage) {
-    return <main className="min-h-screen flex items-center justify-center p-8 text-center text-slate-700" role="status">Hệ thống đang bảo trì. Vui lòng quay lại sau.</main>;
+    return (
+      <main className="min-h-screen flex items-center justify-center p-8 text-center text-slate-700" role="status">
+        Hệ thống đang bảo trì. Vui lòng quay lại sau.
+      </main>
+    );
   }
+
   return (
     <Routes>
       {/* 1. XÁC THỰC CÔNG KHAI (AUTH ROUTES) */}
@@ -74,25 +90,23 @@ export const AppRoutes: React.FC = () => {
 
       {/* 2. PHÂN HỆ KHÁCH HÀNG & MUA SẮM (CUSTOMER STOREFRONT) */}
       <Route element={<CustomerLayout />}>
-        {/* 2.1 Các trang công khai: Khách vãng lai xem và tìm kiếm sản phẩm thoải mái */}
+        {/* 2.1 Các trang công khai */}
         <Route index element={<CustomerHomePage />} />
         <Route path="catalog" element={<CatalogPage />} />
+        <Route path="shop/:shopKey" element={<CatalogPage />} />
         <Route path="product/:slug" element={<ProductDetailPage />} />
         <Route path="product/id/:id" element={<ProductDetailPage />} />
         <Route path="showroom" element={<ShowroomPage />} />
 
-        {/* 2.2 Các trang bảo vệ: Bắt buộc đăng nhập tài khoản */}
+        {/* 2.2 Các trang bảo vệ */}
         <Route element={<ProtectedRoute allowedRoles={['customer', 'staff', 'seller', 'admin']} />}>
           <Route path="account" element={<CustomerAccountPage />} />
           <Route path="cart" element={<CartPage />} />
           <Route path="checkout" element={<CheckoutPage />} />
           <Route path="order-success" element={<OrderSuccessPage />} />
           <Route path="order-success/:code" element={<OrderSuccessPage />} />
-          
-          {/* --- CÁC TRANG THANH TOÁN VÀ LỊCH SỬ ĐƠN HÀNG --- */}
           <Route path="order-failed" element={<OrderFailedPage />} />
           <Route path="order-history" element={<CustomerOrdersPage />} />
-
           <Route path="customer/orders/:id" element={<OrderDetailPage />} />
           <Route path="customer/orders" element={<CustomerOrdersPage />} />
           <Route path="wishlist" element={<WishlistPage />} />

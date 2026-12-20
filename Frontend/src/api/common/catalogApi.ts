@@ -17,6 +17,10 @@ export interface ApiRawProduct {
   category_id?: number | string | null;
   category_name?: string | null;
   category_slug?: string | null;
+  seller_id?: number | string | null;
+  shop_name?: string | null;
+  shop_address?: string | null;
+  business_category?: string | null;
   is_flash_sale?: number | string | null;
   flash_sale_start_time?: string | null;
   flash_sale_end_time?: string | null;
@@ -40,10 +44,14 @@ export function mapRawProductToModel(
   const price = Number(item.price) || 0;
   const compareAtPrice = Number(item.compare_price) || undefined;
   const isFs = Number(item.is_flash_sale) === 1;
+  const sellerId = item.seller_id == null || item.seller_id === '' ? null : Number(item.seller_id);
+  const shopName = item.shop_name?.trim() || null;
 
   return {
     id: Number(item.id),
     createdAt: item.created_at,
+    sellerId,
+    shopName,
     name: item.name,
     slug: item.slug,
     brandId,
@@ -163,6 +171,8 @@ export const catalogApi = {
         category_slug: string;
         seller_id: number | null;
         shop_name: string | null;
+        shop_address?: string | null;
+        business_category?: string | null;
         variants: Array<{
           id: number;
           productId: number;
@@ -181,7 +191,7 @@ export const catalogApi = {
       return {
         id: Number(data.id),
         sellerId: data.seller_id == null ? null : Number(data.seller_id),
-        shopName: data.shop_name,
+        shopName: data.shop_name?.trim() || null,
         name: data.name,
         slug: data.slug,
         brandId: Number(data.brand_id),
