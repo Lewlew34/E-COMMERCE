@@ -17,18 +17,18 @@ if (!is_array($rawBody)) {
 }
 
 /**
- * Bảng giá phí vận chuyển dự phòng theo phương thức giao hàng (FR-61).
+ * Bảng giá phí vận chuyển chuẩn theo phương thức giao hàng (FR-61).
  */
 function get_shipping_rates(): array
 {
     return [
-        'economy'       => 20000.0,
-        'standard'      => 30000.0,
-        'express'       => 55000.0,
-        'instant'       => 85000.0,
-        'same_day'      => 65000.0,
-        'next_day'      => 45000.0,
-        'scheduled'     => 40000.0,
+        'economy'       => 18000.0,
+        'standard'      => 28000.0,
+        'express'       => 38000.0,
+        'instant'       => 55000.0,
+        'same_day'      => 45000.0,
+        'next_day'      => 35000.0,
+        'scheduled'     => 32000.0,
         'international' => 180000.0,
     ];
 }
@@ -64,28 +64,71 @@ function normalize_shipping_method(?string $raw): string
 }
 
 /**
- * Tính phí vận chuyển hợp lệ: ưu tiên phí động từ client (đã tính theo km & khung giờ),
- * chỉ dùng bảng giá mặc định nếu client không gửi hoặc gửi giá trị không hợp lệ.
+ * Tính phí vận chuyển hợp lý phía server (không tin giá do client gửi lên,
+ * không đụng vào bảng kho seller_warehouses).
  */
-function resolve_shipping_fee(array $rawBody, string $shippingMethod, array $shippingRates): float
-{
-    $fallbackFee = (float) ($shippingRates[$shippingMethod] ?? 30000.0);
-    $rawFee = $rawBody['shippingFee'] ?? ($rawBody['shipping_fee'] ?? null);
+function resolve_shipping_fee(
+    array $rawBody,
+    string $shippingMethod,
+    array $shippingRates,
+    float $subtotal
+): float {
+    $sameCity = filter_var($rawBody['sameCityAsShop'] ?? false, FILTER_VALIDATE_BOOLEAN);
+    $sameRegion = filter_var($rawBody['sameRegionAsShop'] ?? false, FILTER_VALIDATE_BOOLEAN);
 
-    if ($rawFee === null || $rawFee === '') {
-        return $fallbackFee;
+    if ($shippingMethod === 'instant' && !$sameCity) {
+        json_error('Hỏa tốc (1 - 4 giờ) chỉ áp dụng khi địa chỉ nhận cùng thành phố với kho.', 422);
+    }
+    if ($shippingMethod === 'same_day' && !$sameCity) {
+        json_error('Giao trong ngày chỉ áp dụng khi địa chỉ nhận cùng thành phố với kho.', 422);
+    }
+    if ($shippingMethod === 'next_day' && !$sameCity && !$sameRegion) {
+        json_error('Giao ngày hôm sau chỉ áp dụng cho tuyến nội thành hoặc cùng khu vực.', 422);
+    }
+    if ($shippingMethod === 'international' && $subtotal < 500000) {
+        json_error('Giao hàng quốc tế áp dụng cho đơn từ 500.000đ trở lên.', 422);
     }
 
-    if (!is_numeric($rawFee)) {
-        return $fallbackFee;
+    $rawDistance = $rawBody['distanceKm'] ?? ($rawBody['distance_km'] ?? null);
+    $distanceKm = is_numeric($rawDistance)
+        ? max(0.5, min((float) $rawDistance, $sameCity ? 35.0 : 1800.0))
+        : ($sameCity ? 8.0 : 1200.0);
+
+    $rawHour = $rawBody['orderHour'] ?? ($rawBody['order_hour'] ?? (int) date('G'));
+    $hour = is_numeric($rawHour) ? max(0, min(23, (int) $rawHour)) : (int) date('G');
+    $isPeak = ($hour >= 7 && $hour < 9) || ($hour >= 16 && $hour <= 20) || ($hour >= 21 || $hour < 6);
+
+    $baseRate = (float) ($shippingRates[$shippingMethod] ?? 28000.0);
+
+    if ($shippingMethod === 'instant') {
+        $kmPart = min($distanceKm, 25.0) * 3000.0;
+        $peak = $isPeak ? 12000.0 : 0.0;
+        return (float) (round(min(180000.0, max($baseRate, $baseRate + $kmPart + $peak)) / 1000) * 1000);
     }
 
-    $clientFee = (float) $rawFee;
-    if (!is_finite($clientFee) || $clientFee < 0 || $clientFee > 5000000) {
-        return $fallbackFee;
+    if ($shippingMethod === 'same_day') {
+        $kmPart = min($distanceKm, 30.0) * 2000.0;
+        $peak = $isPeak ? 8000.0 : 0.0;
+        return (float) (round(min(150000.0, max($baseRate, $baseRate + $kmPart + $peak)) / 1000) * 1000);
     }
 
-    return (float) (round($clientFee / 1000) * 1000);
+    if ($shippingMethod === 'international') {
+        return 180000.0;
+    }
+
+    $routeBase = $sameCity ? 18000.0 : ($sameRegion ? 32000.0 : 48000.0);
+    $delta = match ($shippingMethod) {
+        'economy'   => -6000.0,
+        'standard'  => 0.0,
+        'scheduled' => 4000.0,
+        'next_day'  => 8000.0,
+        'express'   => 14000.0,
+        default     => 0.0,
+    };
+    $peak = ($isPeak && $shippingMethod !== 'economy') ? 5000.0 : 0.0;
+    $fee = min(220000.0, max(12000.0, $routeBase + $delta + $peak));
+
+    return (float) (round($fee / 1000) * 1000);
 }
 
 /**
@@ -313,7 +356,7 @@ if ($action === 'create' && $method === 'POST') {
         ];
     }
 
-    $shippingFee = resolve_shipping_fee($rawBody, $shippingMethod, $shippingRates);
+    $shippingFee = resolve_shipping_fee($rawBody, $shippingMethod, $shippingRates, $subtotal);
     $requestedCode = coupon_code((string) ($rawBody['couponCode'] ?? ''));
     $coupon = null;
     $discountAmount = 0.0;
@@ -332,7 +375,7 @@ if ($action === 'create' && $method === 'POST') {
         }
         $discountAmount = $evaluation['discount'];
     }
-    $finalAmount = $subtotal + $shippingFee - $discountAmount;
+    $finalAmount = max(0.0, $subtotal + $shippingFee - $discountAmount);
     $orderCode = 'ORD-' . date('Ymd') . '-' . strtoupper(bin2hex(random_bytes(3)));
     $addressSnapshot = [
         'recipientName' => trim((string) $address['recipientName']),
