@@ -104,7 +104,8 @@ try {
 
     // Thiết lập Header HTML UTF-8
     header('Content-Type: text/html; charset=UTF-8');
-    header('Cache-Control: public, max-age=3600');
+    header('Vary: User-Agent');
+    header('Cache-Control: public, max-age=300, must-revalidate');
 
     // Tạo Schema.org JSON-LD
     $schemaData = [
@@ -155,8 +156,6 @@ try {
     <meta property="og:image" content="<?= htmlspecialchars($imageUrl, ENT_QUOTES, 'UTF-8') ?>">
     <meta property="og:image:secure_url" content="<?= htmlspecialchars($imageUrl, ENT_QUOTES, 'UTF-8') ?>">
     <meta property="og:image:alt" content="<?= htmlspecialchars($productName, ENT_QUOTES, 'UTF-8') ?>">
-    <meta property="og:image:width" content="1200">
-    <meta property="og:image:height" content="630">
     <meta property="product:price:amount" content="<?= $price ?>">
     <meta property="product:price:currency" content="VND">
     <meta property="product:availability" content="<?= $inStock ? 'in stock' : 'out of stock' ?>">
