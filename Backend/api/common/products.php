@@ -41,6 +41,7 @@ try {
     $query = "
         SELECT 
             p.id, p.name, p.slug, p.description, p.specifications, p.created_at, p.is_featured,
+            p.seller_id, seller.shop_name, seller.shop_address, seller.business_category,
             b.id AS brand_id, b.name AS brand_name, b.slug AS brand_slug, b.logo AS brand_logo,
             c.id AS category_id, c.name AS category_name, c.slug AS category_slug,
             MIN(CASE
