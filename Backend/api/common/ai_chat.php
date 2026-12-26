@@ -250,7 +250,7 @@ function http_post_json(string $url, array $headers, string $jsonBody): array
         $curlErrNo = curl_errno($ch);
         $curlError = curl_error($ch);
         $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        curl_close($ch);
+        unset($ch);
 
         if ($responseBody === false || $curlErrNo !== 0) {
             throw new RuntimeException('Lỗi kết nối tới Gemini API: ' . $curlError, 502);
@@ -277,11 +277,12 @@ function http_post_json(string $url, array $headers, string $jsonBody): array
         $responseBody = @file_get_contents($url, false, $context);
         if ($responseBody !== false) {
             $httpCode = 0;
-            if (isset($http_response_header) && is_array($http_response_header)) {
-                foreach ($http_response_header as $headerLine) {
-                    if (preg_match('/^HTTP\/\S+\s+(\d{3})/', $headerLine, $matches)) {
-                        $httpCode = (int) $matches[1];
-                    }
+            $responseHeaders = function_exists('http_get_last_response_headers')
+                ? (http_get_last_response_headers() ?? [])
+                : ($http_response_header ?? []);
+            foreach ($responseHeaders as $headerLine) {
+                if (preg_match('/^HTTP\/\S+\s+(\d{3})/', $headerLine, $matches)) {
+                    $httpCode = (int) $matches[1];
                 }
             }
             return ['status' => $httpCode, 'body' => $responseBody];

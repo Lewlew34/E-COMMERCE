@@ -29,7 +29,7 @@ require_once dirname(__DIR__) . '/core/auth_guard.php';
 require_once dirname(__DIR__) . '/core/cart_service.php';
 
 ini_set('display_errors', '0');
-error_reporting(E_ALL);
+error_reporting(E_ALL & ~E_DEPRECATED & ~E_USER_DEPRECATED);
 
 function send_paypal_json(array $payload, int $statusCode = 200): void
 {
@@ -45,6 +45,9 @@ function send_paypal_json(array $payload, int $statusCode = 200): void
 set_error_handler(static function (int $severity, string $message, string $file, int $line): bool {
     if (!(error_reporting() & $severity)) {
         return false;
+    }
+    if ($severity === E_DEPRECATED || $severity === E_USER_DEPRECATED) {
+        return true;
     }
     send_paypal_json([
         'success' => false,
@@ -261,7 +264,7 @@ function paypal_http_request(
         $response = curl_exec($ch);
         $error = $response === false ? curl_error($ch) : '';
         $statusCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        curl_close($ch);
+        unset($ch);
 
         return [
             'body' => $response === false ? '' : (string) $response,
@@ -293,7 +296,10 @@ function paypal_http_request(
     ]);
     $response = @file_get_contents($url, false, $context);
     $statusCode = 0;
-    foreach (($http_response_header ?? []) as $responseHeader) {
+    $responseHeaders = function_exists('http_get_last_response_headers')
+        ? (http_get_last_response_headers() ?? [])
+        : ($http_response_header ?? []);
+    foreach ($responseHeaders as $responseHeader) {
         if (preg_match('/^HTTP\/\S+\s+(\d{3})/', $responseHeader, $matches)) {
             $statusCode = (int) $matches[1];
         }
